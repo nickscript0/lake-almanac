@@ -282,6 +282,7 @@ Github Issue: Timezone conversion is broken when not using DST Time ... ok (4ms)
 - I have created dayjs-test.ts to attempt to test the bugs found in the issue tracker. One is failing.
 - I have created date-fns-test.ts to attempt to tell if date-fns can handle the problematic tz issues, thereby I could switch out to using it.
 - Conclusion: Currently waiting on day.js to fix bugs, or switch to date-fns (seems to not have any issues due to using the builtin TZ functionality, but still need to confirm it has all the functionality we need) / Luxon (though no TS support and nodejs??)
+- Dec 2026: the date-fns comparison test (and the date-fns/date-fns-tz dev dependencies) were removed to trim dependencies; it is recoverable from git history if the investigation is revisited.
 
 ### LatestStatus - Nov 8, 2022
 

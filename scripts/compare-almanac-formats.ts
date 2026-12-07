@@ -205,7 +205,7 @@ async function compareAlmanacFormats() {
             'ColdestNighttime',
             'HottestDaytime',
             'ColdestDaytime',
-        ];
+        ] as const;
 
         for (const field of fieldsToCompare) {
             totalComparisons++;

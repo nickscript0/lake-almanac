@@ -2,7 +2,7 @@
  * Script to backfill database with temperature readings from archived JSON files.
  * Reads existing archived data and inserts into database without updating almanac or storing new files.
  */
-import dotenv from 'dotenv';
+import { loadEnvFiles } from '../src/env';
 import { Command } from 'commander';
 import { existsSync } from 'fs';
 import dayjs from 'dayjs';
@@ -11,8 +11,7 @@ import { saveDayToDatabase, closeDatabase } from '../src/database';
 import { SensorConfig, resolveSensorConfigs, supportsSensorDay } from '../src/sensor-config';
 
 // Load environment variables from .env.local (and .env as fallback)
-dotenv.config({ path: '.env.local' });
-dotenv.config(); // fallback to .env
+loadEnvFiles();
 
 interface BackfillResult {
     date: string;
