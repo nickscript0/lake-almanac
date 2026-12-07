@@ -1,3 +1,5 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 import { buildMultiRowInsertQuery, transformFieldResponseToReadings } from '../database';
 import { FieldResponse } from '../thingspeak-sensor-api';
 
@@ -62,9 +64,9 @@ describe('Database Integration', () => {
                 ])
             );
 
-            expect(readings).toHaveLength(3);
+            assert.equal(readings.length, 3);
 
-            expect(readings[0]).toEqual({
+            assert.deepEqual(readings[0], {
                 date_recorded: new Date('2025-07-19T12:00:00Z'),
                 entry_id: 1001,
                 indoor_temp: 22.5,
@@ -75,7 +77,7 @@ describe('Database Integration', () => {
                 channel_id: 581842,
             });
 
-            expect(readings[1]).toEqual({
+            assert.deepEqual(readings[1], {
                 date_recorded: new Date('2025-07-19T13:00:00Z'),
                 entry_id: 1002,
                 indoor_temp: 23.1,
@@ -86,7 +88,7 @@ describe('Database Integration', () => {
                 channel_id: 581842,
             });
 
-            expect(readings[2]).toEqual({
+            assert.deepEqual(readings[2], {
                 date_recorded: new Date('2025-07-19T14:00:00Z'),
                 entry_id: 1003,
                 indoor_temp: null,
@@ -118,7 +120,7 @@ describe('Database Integration', () => {
                 ])
             );
 
-            expect(readings).toEqual([
+            assert.deepEqual(readings, [
                 {
                     date_recorded: new Date('2026-05-09T10:48:39Z'),
                     entry_id: 350,
@@ -165,16 +167,16 @@ describe('Database Integration', () => {
                 ])
             );
 
-            expect(outdoorReadings[0].indoor_temp).toBe(0);
-            expect(outdoorReadings[0].outdoor_temp).toBe(0);
-            expect(lakeWaterReadings[0].deep_water_temp).toBe(0);
-            expect(lakeWaterReadings[0].lake_air_temp).toBe(0);
-            expect(lakeWaterReadings[0].surface_water_temp).toBe(0);
+            assert.equal(outdoorReadings[0].indoor_temp, 0);
+            assert.equal(outdoorReadings[0].outdoor_temp, 0);
+            assert.equal(lakeWaterReadings[0].deep_water_temp, 0);
+            assert.equal(lakeWaterReadings[0].lake_air_temp, 0);
+            assert.equal(lakeWaterReadings[0].surface_water_temp, 0);
         });
 
         it('should handle empty feeds arrays', () => {
             const readings = transformFieldResponseToReadings(buildOutdoorSensorResponse([]));
-            expect(readings).toHaveLength(0);
+            assert.equal(readings.length, 0);
         });
 
         it('should handle large batches (>2000 readings)', () => {
@@ -190,18 +192,20 @@ describe('Database Integration', () => {
             }
 
             const readings = transformFieldResponseToReadings(buildOutdoorSensorResponse(feeds));
-            expect(readings).toHaveLength(2500);
-            expect(readings[0].entry_id).toBe(1);
-            expect(readings[2499].entry_id).toBe(2500);
+            assert.equal(readings.length, 2500);
+            assert.equal(readings[0].entry_id, 1);
+            assert.equal(readings[2499].entry_id, 2500);
         });
     });
 
     it('should generate an upsert query keyed by channel id, entry id, and timestamp', () => {
         const query = buildMultiRowInsertQuery(1);
 
-        expect(query).toContain(
-            '(date_recorded, entry_id, indoor_temp, outdoor_temp, deep_water_temp, lake_air_temp, surface_water_temp, channel_id)'
+        assert.ok(
+            query.includes(
+                '(date_recorded, entry_id, indoor_temp, outdoor_temp, deep_water_temp, lake_air_temp, surface_water_temp, channel_id)'
+            )
         );
-        expect(query).toContain('ON CONFLICT (channel_id, entry_id, date_recorded)');
+        assert.ok(query.includes('ON CONFLICT (channel_id, entry_id, date_recorded)'));
     });
 });

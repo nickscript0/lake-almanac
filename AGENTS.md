@@ -2,8 +2,9 @@
 
 ## Build/Test Commands
 
-- **Run all tests**: `npm test`
-- **Run single test**: `npm run test:single "test name"`
+- **Run all tests**: `npm test` (Node's built-in `node:test` runner via `tsx`; assertions use `node:assert/strict`)
+- **Run single test**: `npm run test:single "test name"` (regex matched against test and describe names)
+- **Coverage**: `npm run test:coverage`
 - **Build**: `npm run build`
 - **Type check (src + scripts)**: `npm run typecheck`
 - **Development**: `npm run dev`
