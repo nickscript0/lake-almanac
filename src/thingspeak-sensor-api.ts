@@ -1,5 +1,4 @@
 import dayjs, { Dayjs } from 'dayjs';
-import fetch from 'node-fetch';
 import { isBefore } from './util';
 
 // Thingspeak API response

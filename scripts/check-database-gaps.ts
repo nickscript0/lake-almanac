@@ -1,12 +1,11 @@
 /**
  * Script to check for gaps in the database temperature readings and identify missing dates for backfill.
  */
-import dotenv from 'dotenv';
+import { loadEnvFiles } from '../src/env';
 import { Command } from 'commander';
 
 // Load environment variables from .env.local (and .env as fallback)
-dotenv.config({ path: '.env.local' });
-dotenv.config(); // fallback to .env
+loadEnvFiles();
 import { Pool } from 'pg';
 import dayjs from 'dayjs';
 import { SensorConfig, resolveSensorConfigs } from '../src/sensor-config';

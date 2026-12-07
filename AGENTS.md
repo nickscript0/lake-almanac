@@ -5,6 +5,7 @@
 - **Run all tests**: `npm test`
 - **Run single test**: `npm run test:single "test name"`
 - **Build**: `npm run build`
+- **Type check (src + scripts)**: `npm run typecheck`
 - **Development**: `npm run dev`
 
 ## Data Export Commands
@@ -55,7 +56,7 @@
 ### Runtime & Imports
 
 - Uses **Node.js** runtime with TypeScript
-- Import from npm packages (dayjs, jszip, commander, etc.)
+- Import from npm packages (dayjs, fflate, commander, pg); prefer Node built-ins (`fetch`, `process.loadEnvFile`) over adding packages
 - No `.ts` extensions in relative imports
 - External imports at top, relative imports after
 

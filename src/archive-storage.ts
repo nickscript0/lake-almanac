@@ -1,5 +1,5 @@
 import { readFile } from 'fs/promises';
-import JSZip from 'jszip';
+import { strFromU8, unzipSync } from 'fflate';
 
 import { DayResponse, FieldResponse } from './thingspeak-sensor-api';
 import { SensorConfig, getSensorArchiveFolder } from './sensor-config';
@@ -18,14 +18,16 @@ export async function loadArchivedDay(sensor: SensorConfig, day: string): Promis
 
     try {
         const zipBuffer = await readFile(archivePath);
-        const zip = await JSZip.loadAsync(zipBuffer);
-        const jsonFile = zip.file(`${day}.json`);
+        const jsonFileName = `${day}.json`;
+        const jsonFile = unzipSync(new Uint8Array(zipBuffer), { filter: (file) => file.name === jsonFileName })[
+            jsonFileName
+        ];
 
         if (!jsonFile) {
-            throw new Error(`JSON file not found in archive: ${day}.json`);
+            throw new Error(`JSON file not found in archive: ${jsonFileName}`);
         }
 
-        const jsonContent = await jsonFile.async('text');
+        const jsonContent = strFromU8(jsonFile);
         const json: FieldResponse = JSON.parse(jsonContent);
 
         if (!json.feeds || json.feeds.length === 0) {

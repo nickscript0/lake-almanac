@@ -1,12 +1,11 @@
 /**
  * Utility script to retry fetching data for missed days recorded in the almanac.
  */
-import dotenv from 'dotenv';
+import { loadEnvFiles } from './env';
 import { Command } from 'commander';
 
 // Load environment variables from .env.local (and .env as fallback)
-dotenv.config({ path: '.env.local' });
-dotenv.config(); // fallback to .env
+loadEnvFiles();
 import { fetchThingSpeakDay } from './thingspeak-sensor-api';
 import { getMissedDaysForSensor, processSensorDay, processSensorDayFailure } from './almanac';
 import { resolveSensorConfigs } from './sensor-config';
