@@ -1,3 +1,5 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
 import dayjs, { Dayjs } from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
@@ -31,7 +33,7 @@ describe('almanac', () => {
         updateAlmanac(alm, temperatureDay);
         // await writeFile('src/test/res/almanac-2021-01-02-to-2021-01-3.json', JSON.stringify(alm, undefined, 2));
 
-        expect(alm).toEqual(expectedAlm);
+        assert.deepEqual(alm, expectedAlm);
     });
 
     test('benchmark: updateAlmanac should process days from all seasons', async () => {
@@ -51,7 +53,7 @@ describe('almanac', () => {
         temperatureDays.forEach((td) => updateAlmanac(alm, td));
         // await writeFile('src/test/res/almanac-4seasons-2020-1day-2021.json', JSON.stringify(alm, undefined, 2));
         const expectedAlm = await readResJson<AlmanacWithMetadata>('almanac-4seasons-2020-1day-2021.json');
-        expect(alm).toEqual(expectedAlm);
+        assert.deepEqual(alm, expectedAlm);
     });
 
     function toDjs(d: { date: string; value: number }) {
@@ -234,11 +236,11 @@ describe('almanac', () => {
 
         const noon = dayjs('2001-01-01 12:00:00-08:00Z');
         const nearestNoon = findNearestReadingToTime(noon, testDay.map(toDjs));
-        expect(nearestNoon.date.toISOString()).toBe('2021-01-02T12:00:16.000Z');
+        assert.equal(nearestNoon.date.toISOString(), '2021-01-02T12:00:16.000Z');
 
         const midnight = dayjs('2001-01-01 00:00:00-08:00Z');
         const nearestMidnight = findNearestReadingToTime(midnight, testDayMidnightBug.map(toDjs));
-        expect(nearestMidnight.date.toISOString()).toBe('2021-01-03T07:53:06.000Z');
+        assert.equal(nearestMidnight.date.toISOString(), '2021-01-03T07:53:06.000Z');
     });
 
     test('Minimal ADT bug', () => {
@@ -250,11 +252,11 @@ describe('almanac', () => {
         const d2 = '2021-01-02 18:00:00';
 
         // Server in AST returns false, UTC returns false
-        expect(dayjs(d1).isAfter(dayjs(d2))).toBe(false);
+        assert.equal(dayjs(d1).isAfter(dayjs(d2)), false);
         // Server in AST returns true, UTC returns false
-        expect(dayjs.tz(d1, 'America/Vancouver').isAfter(dayjs.tz(d2, 'America/Vancouver'))).toBe(false);
+        assert.equal(dayjs.tz(d1, 'America/Vancouver').isAfter(dayjs.tz(d2, 'America/Vancouver')), false);
         // Server in AST returns false, UTC returns flase
-        expect(dayjs(d1).tz('America/Vancouver').isAfter(dayjs(d2).tz('America/Vancouver'))).toBe(false);
+        assert.equal(dayjs(d1).tz('America/Vancouver').isAfter(dayjs(d2).tz('America/Vancouver')), false);
     });
 
     test('Should match old almanac output', async () => {
@@ -308,33 +310,45 @@ describe('almanac', () => {
         const expectedYears = ['2025', 'All'];
 
         for (const year of expectedYears) {
-            expect(alm[year]).toBeDefined();
+            assert.notEqual(alm[year], undefined);
             const yearData = alm[year] as AlmanacYear;
-            expect(yearData.Year).toBeDefined();
-            expect(originalAlm[year]).toBeDefined();
+            assert.notEqual(yearData.Year, undefined);
+            assert.notEqual(originalAlm[year], undefined);
 
             const newYearData = yearData.Year;
             const originalYearData = originalAlm[year];
 
             // Compare actual values between new and original formats, normalizing dates to UTC
-            expect(normalizeReadings(newYearData.HottestDays)).toEqual(normalizeReadings(originalYearData.HottestDays));
-            expect(normalizeReadings(newYearData.ColdestDays)).toEqual(normalizeReadings(originalYearData.ColdestDays));
-            expect(normalizeReadings(newYearData.HottestNightime)).toEqual(
+            assert.deepEqual(
+                normalizeReadings(newYearData.HottestDays),
+                normalizeReadings(originalYearData.HottestDays)
+            );
+            assert.deepEqual(
+                normalizeReadings(newYearData.ColdestDays),
+                normalizeReadings(originalYearData.ColdestDays)
+            );
+            assert.deepEqual(
+                normalizeReadings(newYearData.HottestNightime),
                 normalizeReadings(originalYearData.HottestNightime)
             );
-            expect(normalizeReadings(newYearData.ColdestNighttime)).toEqual(
+            assert.deepEqual(
+                normalizeReadings(newYearData.ColdestNighttime),
                 normalizeReadings(originalYearData.ColdestNighttime)
             );
-            expect(normalizeReadings(newYearData.HottestDaytime)).toEqual(
+            assert.deepEqual(
+                normalizeReadings(newYearData.HottestDaytime),
                 normalizeReadings(originalYearData.HottestDaytime)
             );
-            expect(normalizeReadings(newYearData.ColdestDaytime)).toEqual(
+            assert.deepEqual(
+                normalizeReadings(newYearData.ColdestDaytime),
                 normalizeReadings(originalYearData.ColdestDaytime)
             );
-            expect(normalizeReadings(yearData.FirstFreezesBeforeSummer)).toEqual(
+            assert.deepEqual(
+                normalizeReadings(yearData.FirstFreezesBeforeSummer),
                 normalizeReadings(originalYearData.FirstFreezesBeforeSummer)
             );
-            expect(normalizeReadings(yearData.FirstFreezesAfterSummer)).toEqual(
+            assert.deepEqual(
+                normalizeReadings(yearData.FirstFreezesAfterSummer),
                 normalizeReadings(originalYearData.FirstFreezesAfterSummer)
             );
         }
