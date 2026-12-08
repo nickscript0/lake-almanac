@@ -1,5 +1,6 @@
 import dayjs, { Dayjs } from 'dayjs';
 import { isBefore } from './util';
+import { THINGSPEAK_REQUEST_TIMEZONE, thingSpeakDayRange } from './days';
 
 // Thingspeak API response
 export interface FieldResponse {
@@ -56,18 +57,20 @@ export interface DateRange {
     end: string;
 }
 
-function dateToThingspeakDateString(d: Dayjs) {
-    return d.format('YYYY-MM-DD 00:00:00');
-}
-
 function dateRangeToUrl(range: DateRange, channelId: string): string {
     const getParams = {
         start: range.start,
         end: range.end,
-        timezone: 'America/Los_Angeles', // Request data in Pacific time (Lake Time)
+        // start/end are wall-clock times in this zone; see thingSpeakDayRange.
+        timezone: THINGSPEAK_REQUEST_TIMEZONE,
     };
     const url = `${THINGSPEAK_URL_START_FRAGMENT}${channelId}` + `/feed.json?${encodeGetParams(getParams)}`;
     return url;
+}
+
+/** URL for one America/Vancouver day of a channel's feed. */
+export function thingSpeakDayUrl(day: string, channelId: string): string {
+    return dateRangeToUrl(thingSpeakDayRange(day), channelId);
 }
 
 // day of form '2021-07-02'
@@ -78,10 +81,7 @@ export async function fetchThingSpeakDay(day: string, config: ThingSpeakRequestC
     if (isBefore(startDayjs, dayjs(config.earliestRecord)))
         throw new Error(`Invalid day requested ${day}, no data before ${config.earliestRecord}`);
 
-    const endDayJs = startDayjs.add(1, 'day');
-    const start = dateToThingspeakDateString(startDayjs);
-    const end = dateToThingspeakDateString(endDayJs);
-    const url = dateRangeToUrl({ start, end }, config.channelId);
+    const url = thingSpeakDayUrl(day, config.channelId);
     console.log(`fetch`, url);
 
     const response = await fetch(url);

@@ -42,8 +42,8 @@ npm test
 
 Dates are America/Vancouver days. `<start-date>` is inclusive and `<end-date>` is **exclusive**, so
 `2026-11-30 2026-12-01` processes just 2026-11-30. Days the almanac already has are skipped before
-anything is fetched; pass `--force` to reprocess them (see the warning under
-[Backfilling dropped days](#backfilling-dropped-days)).
+anything is fetched; pass `--force` to reprocess them. Only force a day the almanac does **not**
+already contain: re-applying a day adds its readings to the averages a second time.
 
 1. **API Mode (default)**: Fetches data from ThingSpeak API and optionally saves responses
 
@@ -77,46 +77,6 @@ Each almanac's `_metadata.processedRanges` lists the days that have been applied
 `[first, last]` ranges. That list, not `startDate`/`endDate`, decides whether a day is skipped, so a
 day missing from the middle of the range is not treated as processed. Files written before this
 field existed are migrated as `[startDate, endDate]` minus `missedDays`.
-
-### Backfilling dropped days
-
-Before the catch-up window existed, a dropped or late scheduled run left a silent gap: the day was
-never fetched, was not in `missedDays`, and was counted as processed because it fell inside
-`startDate..endDate`. The migration to `processedRanges` keeps those gaps marked as processed, so
-they need a one-time manual reprocess with `--force`. As of this change the known gaps are
-**2026-09-02** and **2026-11-30** on both sensors (no archive zip, not in `missedDays`).
-
-1. Find the gaps. The archiver does not read `.env`, so export the production `DATABASE_URL` first:
-
-    ```bash
-    export DATABASE_URL='postgresql://...'
-    npm run check-db-gaps -- --list-missing
-    ```
-
-    Cross-check with the archive: a dropped day has no response zip.
-
-    ```bash
-    for d in 2026-09-02 2026-11-30; do ls output/responses-archive/2026/$d.zip output/responses-archive/lake-water/2026/$d.zip; done
-    ```
-
-2. For each date that is missing from the database:
-    - **No archive zip** (the day was never fetched): reprocess it from the API. The end date is
-      exclusive, so pass the following day.
-
-        ```bash
-        npm run archiver -- --save-responses --force 2026-09-02 2026-09-03
-        npm run archiver -- --save-responses --force 2026-11-30 2026-12-01
-        ```
-
-        Add `--sensor outdoor-air` or `--sensor lake-water` if only one sensor has the gap.
-
-    - **Archive zip exists** (the almanac has the day, only the database insert failed): use
-      `npm run backfill-database -- --sensor <sensor> -d <date>` instead. Do **not** `--force`
-      such a day: reprocessing a day the almanac already contains adds its readings to the
-      averages a second time.
-
-3. Re-run `npm run check-db-gaps -- --list-missing` to confirm, then commit `output/` (the
-   almanac JSON and the new zips) and push.
 
 ### Retry Missed Days
 
