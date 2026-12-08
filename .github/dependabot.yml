@@ -1,0 +1,23 @@
+# Security-only updates for npm and GitHub Actions.
+# Merges stay manual unless the opt-in npm patch workflow is enabled.
+# Non-security upgrades are considered during quarterly maintenance reviews.
+# schedule is required by Dependabot; security updates run independently.
+version: 2
+updates:
+    - package-ecosystem: npm
+      directory: '/'
+      schedule:
+          interval: cron
+          cronjob: '0 3 * * *'
+          timezone: America/Halifax
+      # Zero disables version-update PRs without suppressing security updates.
+      open-pull-requests-limit: 0
+
+    - package-ecosystem: github-actions
+      directory: '/'
+      schedule:
+          interval: cron
+          cronjob: '0 3 * * *'
+          timezone: America/Halifax
+      open-pull-requests-limit: 0
+      # Actions/workflow security updates always require manual review.

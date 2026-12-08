@@ -1,0 +1,84 @@
+name: Dependabot npm security patches
+
+on:
+    workflow_run:
+        workflows: [CI]
+        types: [completed]
+        branches: ['dependabot/npm_and_yarn/**']
+    repository_dispatch:
+        types: [vercel.deployment.success]
+    workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+    group: dependabot-npm-security-automerge
+    cancel-in-progress: false
+
+jobs:
+    assess:
+        if: >-
+            github.repository == 'nickscript0/lake-almanac' &&
+            github.ref == 'refs/heads/main' &&
+            ((github.event_name == 'workflow_run' &&
+              github.event.workflow_run.event == 'pull_request' &&
+              github.event.workflow_run.conclusion == 'success') ||
+             (github.event_name == 'repository_dispatch' &&
+              github.event.client_payload.environment == 'preview' &&
+              (startsWith(github.event.client_payload.git.ref, 'dependabot/npm_and_yarn/') ||
+               startsWith(github.event.client_payload.git.ref, 'refs/heads/dependabot/npm_and_yarn/'))) ||
+             github.event_name == 'workflow_dispatch')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            actions: read
+            contents: read
+            deployments: read
+            pull-requests: read
+        outputs:
+            pr: ${{ steps.assess.outputs.pr }}
+            base: ${{ steps.assess.outputs.base }}
+            head: ${{ steps.assess.outputs.head }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: package.json
+                  package-manager-cache: false
+            - id: assess
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: node .github/scripts/dependabot-automerge.mjs assess
+
+    merge:
+        needs: assess
+        if: >-
+            (vars.DEPENDABOT_NPM_AUTOMERGE == '' || vars.DEPENDABOT_NPM_AUTOMERGE == 'true') &&
+            needs.assess.outputs.pr != ''
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            actions: read
+            contents: write
+            deployments: read
+            pull-requests: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: package.json
+                  package-manager-cache: false
+            - name: Revalidate and merge the tested commit
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PILOT_AUTOMERGE: ${{ vars.DEPENDABOT_NPM_AUTOMERGE == '' || vars.DEPENDABOT_NPM_AUTOMERGE == 'true' }}
+                  PILOT_PR: ${{ needs.assess.outputs.pr }}
+                  PILOT_BASE: ${{ needs.assess.outputs.base }}
+                  PILOT_HEAD: ${{ needs.assess.outputs.head }}
+              run: node .github/scripts/dependabot-automerge.mjs merge
