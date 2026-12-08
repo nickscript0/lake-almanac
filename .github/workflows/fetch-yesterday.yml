@@ -15,7 +15,7 @@ permissions:
 jobs:
   scheduled:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       # Check out the repository so it can read the files inside of it and do other operations
       - name: Check out repo
@@ -28,6 +28,8 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
+      # Processes the last 7 complete America/Vancouver days, skipping any already in the almanac,
+      # so a dropped or late scheduled run is caught up by the next one.
       - name: Run archiver
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -36,9 +38,12 @@ jobs:
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          if ! git diff --quiet output/; then
+          if [ -n "$(git status --porcelain -- output/)" ]; then
             git add output/
-            git commit -m "Update lake almanac data for $(date -d 'yesterday' '+%Y-%m-%d')"
+            # Name the days whose responses were archived this run (usually one).
+            days=$(git diff --cached --name-only -- output/responses-archive \
+              | sed -nE 's#.*/([0-9]{4}-[0-9]{2}-[0-9]{2})\.zip$#\1#p' | sort -u | paste -sd, -)
+            git commit -m "Update lake almanac data for ${days:-no new days} (run $(date -u +%F))"
             git push
           else
             echo "No changes to commit in output/ directory."

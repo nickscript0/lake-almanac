@@ -12,7 +12,16 @@ export interface AlmanacMetadata {
     startDate?: string; // First day with data (YYYY-MM-DD)
     endDate?: string; // Last day with data (YYYY-MM-DD)
     missedDays: string[]; // Array of missed days (YYYY-MM-DD)
+    /**
+     * Days applied to the almanac, as sorted inclusive [first, last] ranges. This is the source of
+     * truth for "already processed"; startDate/endDate only describe the overall span.
+     * Absent in files written before it existed; see legacyProcessedRanges for the migration.
+     */
+    processedRanges?: ProcessedRange[];
 }
+
+/** Inclusive [first, last] range of 'YYYY-MM-DD' days. */
+export type ProcessedRange = [string, string];
 
 export type Almanac = Record<Year, AlmanacYear>;
 
