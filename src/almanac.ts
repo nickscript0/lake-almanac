@@ -83,8 +83,8 @@ export function fieldResponseToTemperatureReadings(
             return [];
         }
 
-        // Do not set dayjs.tz here (it will cause incorrect dates).
-        // The data from the server is already in TIMEZONE thanks to the timezone=America/Vancouver in the req
+        // Do not set dayjs.tz here (it will cause incorrect dates). created_at carries its UTC offset
+        // (THINGSPEAK_REQUEST_TIMEZONE), so this is the exact instant; day logic converts to TIMEZONE.
         return [{ date: dayjs(feed.created_at), value }];
     });
 }
