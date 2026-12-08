@@ -6,8 +6,8 @@ on:
   #     - main
   workflow_dispatch:
   schedule:
-    # Daily 5am UTC
-    - cron: "0 5 * * *"
+    # Daily 5:17am UTC (off the top of the hour, per GitHub scheduler guidance)
+    - cron: "17 5 * * *"
 
 permissions:
   contents: write
