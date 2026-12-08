@@ -42,8 +42,8 @@ npm test
 
 Dates are America/Vancouver days. `<start-date>` is inclusive and `<end-date>` is **exclusive**, so
 `2026-11-30 2026-12-01` processes just 2026-11-30. Days the almanac already has are skipped before
-anything is fetched; pass `--force` to reprocess them (see the warning under
-[Backfilling dropped days](#backfilling-dropped-days)).
+anything is fetched; pass `--force` to reprocess them. Only force a day the almanac does **not**
+already contain: re-applying a day adds its readings to the averages a second time.
 
 1. **API Mode (default)**: Fetches data from ThingSpeak API and optionally saves responses
 
@@ -77,46 +77,6 @@ Each almanac's `_metadata.processedRanges` lists the days that have been applied
 `[first, last]` ranges. That list, not `startDate`/`endDate`, decides whether a day is skipped, so a
 day missing from the middle of the range is not treated as processed. Files written before this
 field existed are migrated as `[startDate, endDate]` minus `missedDays`.
-
-### Backfilling dropped days
-
-Before the catch-up window existed, a dropped or late scheduled run left a silent gap: the day was
-never fetched, was not in `missedDays`, and was counted as processed because it fell inside
-`startDate..endDate`. The migration to `processedRanges` keeps those gaps marked as processed, so
-they need a one-time manual reprocess with `--force`. As of this change the known gaps are
-**2026-09-02** and **2026-11-30** on both sensors (no archive zip, not in `missedDays`).
-
-1. Find the gaps. The archiver does not read `.env`, so export the production `DATABASE_URL` first:
-
-    ```bash
-    export DATABASE_URL='postgresql://...'
-    npm run check-db-gaps -- --list-missing
-    ```
-
-    Cross-check with the archive: a dropped day has no response zip.
-
-    ```bash
-    for d in 2026-09-02 2026-11-30; do ls output/responses-archive/2026/$d.zip output/responses-archive/lake-water/2026/$d.zip; done
-    ```
-
-2. For each date that is missing from the database:
-    - **No archive zip** (the day was never fetched): reprocess it from the API. The end date is
-      exclusive, so pass the following day.
-
-        ```bash
-        npm run archiver -- --save-responses --force 2026-09-02 2026-09-03
-        npm run archiver -- --save-responses --force 2026-11-30 2026-12-01
-        ```
-
-        Add `--sensor outdoor-air` or `--sensor lake-water` if only one sensor has the gap.
-
-    - **Archive zip exists** (the almanac has the day, only the database insert failed): use
-      `npm run backfill-database -- --sensor <sensor> -d <date>` instead. Do **not** `--force`
-      such a day: reprocessing a day the almanac already contains adds its readings to the
-      averages a second time.
-
-3. Re-run `npm run check-db-gaps -- --list-missing` to confirm, then commit `output/` (the
-   almanac JSON and the new zips) and push.
 
 ### Retry Missed Days
 
@@ -244,41 +204,7 @@ The database backfill utility will:
 - **Recommended**: Use `npm run backfill-database` when you have archived data and just need to fill database gaps
 - **Alternative**: Use `npm run retry-missed-days` when you need to fetch new data from the API and update almanac metadata
 
-### Repairing winter days fetched in Los Angeles time (one-time, Nov 2026)
-
-ThingSpeak is asked for data in `America/Los_Angeles`. Until 2026-11-01 that matched Vancouver, so
-each request asked for LA midnight to midnight. British Columbia then moved to permanent UTC-7 while
-Los Angeles still falls back to UTC-8 in winter, so every day fetched from **2026-11-01** until this
-fix was the window 01:00 to 01:00 Vancouver time. The database is unaffected (readings are stored
-with exact timestamps), but those days' almanac stats are shifted by an hour. The fetch now converts
-Vancouver midnights into LA wall-clock time (`thingSpeakDayRange` in `src/days.ts`).
-
-An almanac day can't be un-applied, so the repair is to re-download the affected days and rebuild
-both almanacs from the local archive. A full rebuild also re-applies today's code to every archived
-day. As of Dec 2026 that leaves the lake-water almanac byte-for-byte the same, and changes these
-outdoor-air values:
-
-- **2021 and 2023 summers:** the averages, which an older version of the code had corrupted (for
-  example, 2021 summer average 0.33 °C becomes 19.9 °C). 2021-07-05 becomes a missed day, because
-  all of its outdoor readings are empty.
-- **Other years:** the midnight/noon averages move by at most 0.5 °C.
-
-Run it when the daily Action isn't about to run (it runs at 05:17 UTC). Use today's Vancouver date
-as the exclusive end:
-
-```bash
-git pull
-unset DATABASE_URL   # the database doesn't need repairing; this skips 8 years of re-upserts
-npm run archiver -- --save-responses --force 2026-11-01 <today>
-rm output/lake-almanac.json output/lake-water-almanac.json
-npm run archiver -- --use-local-archive 2018-10-06 <today>
-```
-
-The rebuild prints `Failed to process` for each day whose archive has no data (the long-standing
-`missedDays`, plus 2021-07-05). Those failures are expected. Then commit `output/` (the re-fetched
-zips and both JSON files) and push.
-
-(start integrating Jul 11, 2025)
+## Neon Database (start integrating Jul 11, 2025)
 
 - https://vercel.com/ns0s-projects/~/stores/integration/neon/store_xu5iln4FGQCUuKPA/guides
 - https://console.neon.tech/app/org-still-band-62770543/projects -- Login is same as vercel github auth
