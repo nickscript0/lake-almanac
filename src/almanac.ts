@@ -43,7 +43,7 @@ export type {
  * The fixed timezone to perform date logic with, this makes most sense to be the tz where.
  * This makes most sense to be tz that the temperature readings are from.
  */
-const TIMEZONE = 'America/Vancouver';
+import { TIMEZONE } from './days';
 // This doesn't seem to do anything???
 // dayjs.tz.setDefault(TIMEZONE);
 
@@ -52,6 +52,7 @@ import { access, readFile, writeFile } from 'fs/promises';
 import { NumericValue, FieldResponse, DayResponse } from './thingspeak-sensor-api';
 import { saveDayToDatabase } from './database';
 import { LakeWaterSensorConfig, SensorConfig, getSensorConfig } from './sensor-config';
+import { addDayToRanges, ensureProcessedRanges, isDayProcessed } from './processed-days';
 
 // The size of metric sequences to store e.g., top N coldest days
 const SEQUENCE_SIZE = 5;
@@ -188,20 +189,20 @@ function initializeMetadata(almanac: AlmanacWithMetadata): void {
     if (!almanac._metadata) {
         almanac._metadata = {
             missedDays: [],
+            processedRanges: [],
         };
     }
+    // Migrate legacy metadata before anything changes startDate/endDate/missedDays.
+    ensureProcessedRanges(almanac._metadata);
 }
 
-function isDayAlreadyProcessed(day: string, metadata: AlmanacMetadata | undefined): boolean {
-    if (!metadata || !metadata.startDate || !metadata.endDate) {
-        return false;
-    }
-    return day >= metadata.startDate && day <= metadata.endDate && !metadata.missedDays.includes(day);
-}
+export { isDayProcessed };
 
 function updateMetadataForSuccessfulDay(almanac: AlmanacWithMetadata, day: string): void {
     initializeMetadata(almanac);
     const metadata = almanac._metadata!;
+
+    metadata.processedRanges = addDayToRanges(metadata.processedRanges!, day);
 
     // Update start date if this is the first day or earlier than current start
     if (!metadata.startDate || day < metadata.startDate) {
@@ -238,7 +239,7 @@ export function applyFieldResponseToAlmanac(
     fieldKey: ThingSpeakFieldKey,
     force: boolean = false
 ): AlmanacMetricUpdateResult {
-    if (!force && isDayAlreadyProcessed(day, almanac._metadata)) {
+    if (!force && isDayProcessed(day, almanac._metadata)) {
         return { status: 'skipped' };
     }
 
@@ -346,6 +347,22 @@ export async function processSensorDayFailure(sensor: SensorConfig, day: string,
     }
 
     console.log(`Recorded missed day ${day} for sensor ${sensor.key} due to error:`, error.message);
+}
+
+/**
+ * True when every metric of `sensor` already has `day` applied, so the day can be skipped
+ * without fetching it.
+ */
+export async function isSensorDayProcessed(sensor: SensorConfig, day: string): Promise<boolean> {
+    if (sensor.kind === 'single') {
+        const almanac = await getAlmanacFromPath(sensor.outputPath);
+        return isDayProcessed(day, almanac._metadata);
+    }
+
+    const lakeWaterAlmanac = await getLakeWaterAlmanacFile(sensor.outputPath);
+    return sensor.metrics.every((metric) =>
+        isDayProcessed(day, getLakeWaterMetricAlmanac(lakeWaterAlmanac, metric.key)._metadata)
+    );
 }
 
 export async function getMissedDaysForSensor(sensor: SensorConfig): Promise<string[]> {

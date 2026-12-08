@@ -55,16 +55,19 @@ describe('lake-water almanac processing', () => {
             startDate: '2026-05-09',
             endDate: '2026-05-09',
             missedDays: [],
+            processedRanges: [['2026-05-09', '2026-05-09']],
         });
         assert.deepEqual(lakeWaterAlmanac.lakeAir._metadata, {
             startDate: '2026-05-09',
             endDate: '2026-05-09',
             missedDays: [],
+            processedRanges: [['2026-05-09', '2026-05-09']],
         });
         assert.deepEqual(lakeWaterAlmanac.surfaceWater._metadata, {
             startDate: '2026-05-09',
             endDate: '2026-05-09',
             missedDays: [],
+            processedRanges: [['2026-05-09', '2026-05-09']],
         });
 
         assertCloseTo(getYearAverage(lakeWaterAlmanac.deepWater, '2026'), 13.1333333333);
@@ -98,6 +101,7 @@ describe('lake-water almanac processing', () => {
         assert.deepEqual(lakeWaterAlmanac.lakeAir._metadata?.missedDays, []);
         assert.deepEqual(lakeWaterAlmanac.surfaceWater._metadata, {
             missedDays: ['2026-05-10'],
+            processedRanges: [],
         });
     });
 });

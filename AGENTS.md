@@ -8,6 +8,7 @@
 - **Build**: `npm run build`
 - **Type check (src + scripts)**: `npm run typecheck`
 - **Development**: `npm run dev`
+- **Daily archiver**: `npm run archiver` processes the last 7 complete America/Vancouver days (`--catch-up-days <n>`), skipping days already in `_metadata.processedRanges` before fetching. Explicit dates are `<start> <end>` with `end` exclusive; `--force` reprocesses (and double-counts averages for days already applied).
 
 ## Data Export Commands
 

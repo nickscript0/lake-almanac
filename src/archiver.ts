@@ -1,88 +1,82 @@
 /**
- * Retrieves daily historical weather for a date range and updates the almanac.
+ * Fetches daily ThingSpeak readings for a range of days and updates the almanacs.
  *
- * This is for days before the daily almanac cron was put into place.
+ * With no date arguments (the daily GitHub Action) it processes the last N complete
+ * America/Vancouver days, skipping any the almanac already has. A run that GitHub drops or
+ * delays is therefore picked up by the next one, as long as it lands within N days.
  */
 import { Command } from 'commander';
-import dayjs, { Dayjs } from 'dayjs';
 
-import { fetchThingSpeakDay, DayResponse } from './thingspeak-sensor-api';
-import { processSensorDay, processSensorDayFailure } from './almanac';
-import { loadArchivedDay, saveArchivedDay } from './archive-storage';
-import { SensorConfig, resolveSensorConfigs, supportsSensorDay } from './sensor-config';
+import { archiveDays } from './archive-runner';
+import { closeDatabase } from './database';
+import { DEFAULT_CATCH_UP_DAYS, defaultArchiveRange, isValidDayString, listDays } from './days';
+import { SensorConfig, resolveSensorConfigs } from './sensor-config';
 
 async function main() {
-    const range = parseArgs();
+    const args = parseArgs();
+    const days = listDays(args.start, args.end);
+    console.log(`Archiving ${days.length} day(s): ${args.start} to ${args.end} (end exclusive)`);
 
-    for (const sensor of range.sensors) {
-        const numDays = range.end.diff(range.start, 'day');
-        for (let i = 0; i < numDays; i++) {
-            const curDay = range.start.add(i, 'day');
-            const dayString = curDay.format('YYYY-MM-DD');
-
-            if (!supportsSensorDay(sensor, dayString)) {
-                continue;
-            }
-
-            let response: DayResponse;
-
-            try {
-                if (range.useLocalArchive) {
-                    response = await loadArchivedDay(sensor, dayString);
-                } else {
-                    response = await fetchThingSpeakDay(dayString, {
-                        channelId: sensor.channelId,
-                        earliestRecord: sensor.earliestRecord,
-                    });
-                    if (range.saveResponses) {
-                        await saveArchivedDay(sensor, response);
-                    }
-                }
-                await processSensorDay(sensor, response, range.force);
-            } catch (error) {
-                const err = error instanceof Error ? error : new Error(String(error));
-                console.error(`Failed to process ${sensor.key} day ${dayString}:`, err.message);
-                await processSensorDayFailure(sensor, dayString, err);
-            }
-        }
+    try {
+        const summary = await archiveDays(args.sensors, days, args);
+        console.log(
+            `Done: ${summary.attempted.length} processed, ${summary.skipped.length} already processed, ` +
+                `${summary.failed.length} failed.`
+        );
+        summary.attempted.forEach((label) => console.log(`  processed ${label}`));
+        summary.failed.forEach((label) => console.log(`  failed    ${label}`));
+    } finally {
+        await closeDatabase();
     }
 }
 
 function parseArgs(): {
-    start: Dayjs;
-    end: Dayjs;
+    start: string;
+    end: string;
     saveResponses: boolean;
     useLocalArchive: boolean;
     force: boolean;
     sensors: SensorConfig[];
 } {
-    function exitWithUsage(errMessage: string) {
+    const SAVE_RESPONSES_FLAG = 'save-responses';
+    const USE_LOCAL_ARCHIVE_FLAG = 'use-local-archive';
+    const FORCE_FLAG = 'force';
+    const CATCH_UP_DAYS_FLAG = 'catch-up-days';
+
+    function exitWithUsage(errMessage: string): never {
         console.log(
             `Error: ${errMessage}.
 Usage:
  1. archiver.ts [--${SAVE_RESPONSES_FLAG}] [--sensor <sensor>] [--${FORCE_FLAG}] <start-date> <end-date>
  2. archiver.ts --${USE_LOCAL_ARCHIVE_FLAG} [--sensor <sensor>] [--${FORCE_FLAG}] <start-date> <end-date>
- 3. archiver.ts [--sensor <sensor>] [--${FORCE_FLAG}] (For github-actions, run with no arguments, or 1 argument it will ignore, 
-    to only process yesterday and with --${SAVE_RESPONSES_FLAG} enabled)
+ 3. archiver.ts [--sensor <sensor>] [--${FORCE_FLAG}] [--${CATCH_UP_DAYS_FLAG} <n>]
+    (For github-actions: no date arguments, or 1 argument it will ignore. Processes the last
+    <n> complete America/Vancouver days (default ${DEFAULT_CATCH_UP_DAYS}) that are not already processed,
+    with --${SAVE_RESPONSES_FLAG} enabled.)
+Dates are America/Vancouver days. <start-date> is inclusive and <end-date> is EXCLUSIVE.
+Already-processed days are skipped before fetching unless --${FORCE_FLAG} is given.
 Examples:
  archiver.ts 2018-10-06 2020-09-01
  archiver.ts --sensor lake-water --${USE_LOCAL_ARCHIVE_FLAG} 2026-05-03 2026-05-09
- archiver.ts --sensor lake-water --${FORCE_FLAG} 2026-05-03 2026-05-09
+ archiver.ts --${SAVE_RESPONSES_FLAG} --${FORCE_FLAG} 2026-11-30 2026-12-01   # just 2026-11-30
+ archiver.ts --${CATCH_UP_DAYS_FLAG} 14
  archiver.ts
 `
         );
         process.exit(1);
     }
-    const SAVE_RESPONSES_FLAG = 'save-responses';
-    const USE_LOCAL_ARCHIVE_FLAG = 'use-local-archive';
-    const FORCE_FLAG = 'force';
+
     const program = new Command();
     program
-        .argument('[start-date]', 'Start date (YYYY-MM-DD)')
-        .argument('[end-date]', 'End date (YYYY-MM-DD)')
+        .argument('[start-date]', 'Start date (YYYY-MM-DD, inclusive)')
+        .argument('[end-date]', 'End date (YYYY-MM-DD, exclusive)')
         .option(`--${SAVE_RESPONSES_FLAG}`, 'Save API responses to archive')
         .option(`--${USE_LOCAL_ARCHIVE_FLAG}`, 'Use local archive instead of fetching from API')
         .option(`--${FORCE_FLAG}`, 'Force reprocessing of already processed days')
+        .option(
+            `--${CATCH_UP_DAYS_FLAG} <n>`,
+            `With no dates: how many complete days back to check (default ${DEFAULT_CATCH_UP_DAYS})`
+        )
         .option('--sensor <sensor>', 'Process only one sensor (outdoor-air or lake-water)')
         .option('-h, --help', 'Show help')
         .parse();
@@ -91,41 +85,36 @@ Examples:
     const options = program.opts();
 
     if (options.help) exitWithUsage('Help');
-    if (args.length === 0 || args.length === 1) {
-        const now: Dayjs = dayjs();
-        // Treat yesterday as 2 days ago to eliminate any issues with running this when UTC is past midnight
-        const end = dayjs(now.subtract(1, 'day').format('YYYY-MM-DD'));
-        const start = dayjs(now.subtract(2, 'day').format('YYYY-MM-DD'));
-        return {
-            start,
-            end,
-            saveResponses: true,
-            useLocalArchive: false,
-            force: !!options.force,
-            sensors: resolveSensorConfigs(options.sensor),
-        };
-    } else if (args.length !== 2) {
-        exitWithUsage(`Invalid number of args ${args.length}`);
-    }
-    const startInput = args[0];
-    const endInput = args[1];
-    const start = dayjs(startInput);
-    const end = dayjs(endInput);
 
-    if (!start.isValid()) {
-        exitWithUsage(`Invalid start date: ${startInput}`);
-    }
-    if (!end.isValid()) {
-        exitWithUsage(`Invalid end date: ${endInput}`);
-    }
-    return {
-        start,
-        end,
-        saveResponses: !!options.saveResponses,
+    const common = {
         useLocalArchive: !!options.useLocalArchive,
         force: !!options.force,
         sensors: resolveSensorConfigs(options.sensor),
     };
+
+    if (args.length === 0 || args.length === 1) {
+        const catchUpDays = options.catchUpDays === undefined ? DEFAULT_CATCH_UP_DAYS : Number(options.catchUpDays);
+        if (!Number.isInteger(catchUpDays) || catchUpDays < 1) {
+            exitWithUsage(`Invalid --${CATCH_UP_DAYS_FLAG}: ${options.catchUpDays}`);
+        }
+        return { ...defaultArchiveRange(new Date(), catchUpDays), ...common, saveResponses: true };
+    }
+    if (args.length !== 2) {
+        exitWithUsage(`Invalid number of args ${args.length}`);
+    }
+    if (options.catchUpDays !== undefined) {
+        exitWithUsage(`--${CATCH_UP_DAYS_FLAG} cannot be combined with explicit dates`);
+    }
+
+    const [start, end] = args;
+    if (!isValidDayString(start)) exitWithUsage(`Invalid start date: ${start}`);
+    if (!isValidDayString(end)) exitWithUsage(`Invalid end date: ${end}`);
+    if (end <= start) exitWithUsage(`End date ${end} must be after start date ${start} (end is exclusive)`);
+
+    return { start, end, ...common, saveResponses: !!options.saveResponses };
 }
 
-main();
+main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});
