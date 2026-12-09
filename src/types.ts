@@ -1,4 +1,3 @@
-import { Dayjs } from 'dayjs';
 import { NumericValue } from './thingspeak-sensor-api';
 
 export type Year = string;
@@ -71,7 +70,7 @@ export interface AlmanacAverages {
 export type AlmanacSeason = AlmanacHiLows & AlmanacAverages;
 
 export type TemperatureReading = {
-    date: Dayjs;
+    date: Temporal.Instant;
 } & NumericValue;
 
 export interface TemperatureDay {

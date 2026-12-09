@@ -1,24 +1,15 @@
-import { Dayjs } from 'dayjs';
-
 /**
- * Date comparison functions are written from scratch using native date objects
- * due to weird `dayjs.isAfter` bug when using timezones. See README.md for more info.
- * // The following returns true, NOT as expected
- * console.log(dayjs.tz("2021-01-02 17:07:54", 'America/Vancouver').isAfter(dayjs.tz('2021-01-02 18:00:00', 'America/Vancouver')));
+ * Comparisons between instants. Temporal objects throw on `<`, `>` and `-`, so compare them with
+ * Temporal.Instant.compare (or these helpers) instead.
  */
-export function isAfter(a: Dayjs, b: Dayjs) {
-    return a.toDate().getTime() > b.toDate().getTime();
+export function isAfter(a: Temporal.Instant, b: Temporal.Instant): boolean {
+    return Temporal.Instant.compare(a, b) > 0;
 }
 
-export function isBefore(a: Dayjs, b: Dayjs) {
-    return a.toDate().getTime() < b.toDate().getTime();
+export function isBefore(a: Temporal.Instant, b: Temporal.Instant): boolean {
+    return Temporal.Instant.compare(a, b) < 0;
 }
 
-export function isSame(a: Dayjs, b: Dayjs) {
-    return a.toDate().getTime() === b.toDate().getTime();
-}
-
-// Difference in milliseconds
-export function diffMs(a: Dayjs, b: Dayjs) {
-    return a.toDate().getTime() - b.toDate().getTime();
+export function isSame(a: Temporal.Instant, b: Temporal.Instant): boolean {
+    return Temporal.Instant.compare(a, b) === 0;
 }

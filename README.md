@@ -256,6 +256,16 @@ Recovery / fallback:
 - If archives exist but database rows are still missing, run:
   `npm run backfill-database -- --sensor lake-water -s 2026-05-03 -e 2026-05-11`
 
+### Latest Status - Dec 9, 2026
+
+Replaced dayjs with the built-in `Temporal` API (enabled by default from Node 26), so date handling no
+longer needs a third-party library. Readings are `Temporal.Instant`s, day boundaries are computed with
+`ZonedDateTime` in `America/Vancouver`, and nothing depends on the machine's time zone any more (the
+old season lookup used the machine's local midnight). TypeScript moved to 7.x for the `Temporal` types.
+
+Verify a date-logic change the same way: rebuild both almanacs from the local archive (see the
+regeneration steps above) and check that `git diff output/` is empty.
+
 ### Latest Status - Mar 26, 2026
 
 Completed migration to nodejs, it is now on main (we are no longer running both simultaneously). Also the weather-list-nextjs app is updated to only use the current new version.
@@ -322,12 +332,15 @@ git push
     - Option 2: Could try fixing just the findNearestReadingToTime and Noon/Midnight functions as nothing else seems broken now
     - Option 3: Log a bug with Dayjs tz plugin (see dayjs-tz-bug.js). I was going to log this in dayjs github issues but it may not be worth my time as there are no responses to these other tz bugs since April for one of them https://github.com/iamkun/dayjs/issues/1462 and https://github.com/iamkun/dayjs/issues/1606.
     - **Nov 10, 2022 Update:** Tests are now passing as we are now in Standard time and this bug probably only occurs in Daylight Savings time.
+    - **Dec 9, 2026 Update:** Resolved by replacing dayjs with `Temporal` (see Latest Status - Dec 9, 2026).
 - **Nov 11, 2022 Update:** This is a great dayjs repo issue referencing all the other Timezone DST issues https://github.com/iamkun/dayjs/issues/1805
 - [Done pending TZ bug] More metrics: seasonal hi/low/averages [winter,spring,summer,fall,year]
 - [Done pending TZ bug] More metrics: largest variation days
 - Relative metrics: Coldest/Hottest temp last week and last month, Coldest/Hottest day/night last week/month
 
 ### Dayjs Bug
+
+Kept for history: dayjs was replaced by `Temporal` in Dec 2026, and the `dayjs-tz-bug.js` repro was removed then.
 
 Repro'd here in repl.it https://replit.com/@nocl123/Dayjs-tz-bug#index.js
 

@@ -7,7 +7,7 @@ import { Command } from 'commander';
 // Load environment variables from .env.local (and .env as fallback)
 loadEnvFiles();
 import { Pool } from 'pg';
-import dayjs from 'dayjs';
+import { addDays, isValidDayString, listDays } from '../src/days';
 import { SensorConfig, resolveSensorConfigs } from '../src/sensor-config';
 
 interface DatabaseGapResult {
@@ -71,23 +71,34 @@ async function getExistingDates(sensor: SensorConfig, startDate: string, endDate
             [Number(sensor.channelId), startDate, endDate]
         );
 
-        return new Set(result.rows.map((row) => dayjs(row.date_recorded).format('YYYY-MM-DD')));
+        return new Set(result.rows.map((row) => localDay(row.date_recorded)));
     } finally {
         client.release();
     }
 }
 
+/** pg returns a DATE column as a Date at local midnight; read back that local calendar date. */
+function localDay(date: Date): string {
+    return Temporal.PlainDate.from({
+        year: date.getFullYear(),
+        month: date.getMonth() + 1,
+        day: date.getDate(),
+    }).toString();
+}
+
+/** Days from startDate to endDate, both inclusive. */
 function generateDateRange(startDate: string, endDate: string): string[] {
-    const dates: string[] = [];
-    let current = dayjs(startDate);
-    const end = dayjs(endDate);
-
-    while (current.isBefore(end) || current.isSame(end)) {
-        dates.push(current.format('YYYY-MM-DD'));
-        current = current.add(1, 'day');
+    for (const date of [startDate, endDate]) {
+        if (!isValidDayString(date)) {
+            throw new Error(`Invalid date format: ${date}. Use YYYY-MM-DD format.`);
+        }
     }
+    return listDays(startDate, addDays(endDate, 1));
+}
 
-    return dates;
+/** `n` days before today's date on this machine. */
+function localDaysAgo(n: number): string {
+    return Temporal.Now.plainDateISO().subtract({ days: n }).toString();
 }
 
 async function findDatabaseGaps(
@@ -108,7 +119,7 @@ async function findDatabaseGaps(
 
     // Default range: from project start (2018-10-06) to yesterday
     const defaultStartDate = sensor.earliestRecord;
-    const defaultEndDate = dayjs().subtract(1, 'day').format('YYYY-MM-DD');
+    const defaultEndDate = localDaysAgo(1);
 
     const rangeStart = startDate || defaultStartDate;
     const rangeEnd = endDate || defaultEndDate;
@@ -178,8 +189,8 @@ Examples:
         let endDate = options.endDate;
 
         if (options.recent) {
-            endDate = dayjs().subtract(1, 'day').format('YYYY-MM-DD');
-            startDate = dayjs().subtract(options.recent, 'days').format('YYYY-MM-DD');
+            endDate = localDaysAgo(1);
+            startDate = localDaysAgo(options.recent);
         }
 
         for (const sensor of resolveSensorConfigs(options.sensor)) {
