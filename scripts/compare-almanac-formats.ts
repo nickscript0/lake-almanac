@@ -1,12 +1,6 @@
 #!/usr/bin/env npx tsx
 
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
-import timezone from 'dayjs/plugin/timezone';
 import { Reading } from '../src/types';
-
-dayjs.extend(utc);
-dayjs.extend(timezone);
 
 // Old format types (from main branch)
 interface OriginalAlmanacYear {
@@ -55,20 +49,10 @@ interface NewAlmanacWithMetadata {
 
 // Normalize dates to UTC for comparison (from existing test)
 function normalizeReadings(readings: Reading[]): Reading[] {
-    return readings.map((reading) => {
-        let cleanDate = reading.date;
-
-        // Remove trailing Z if there's already a timezone offset (old format)
-        if (cleanDate.includes('-') && cleanDate.endsWith('Z') && cleanDate.match(/-\d{2}:\d{2}Z$/)) {
-            cleanDate = cleanDate.slice(0, -1);
-        }
-
-        const utcDate = dayjs(cleanDate).utc().format();
-        return {
-            ...reading,
-            date: utcDate,
-        };
-    });
+    return readings.map((reading) => ({
+        ...reading,
+        date: parseReadingDate(reading.date).toString({ smallestUnit: 'second' }),
+    }));
 }
 
 async function fetchAlmanacData(url: string): Promise<any> {
@@ -89,17 +73,18 @@ interface CompareResult {
     toleratedMismatches: number;
 }
 
-function parseReadingDate(date: string) {
-    let cleanDate = date;
-    if (cleanDate.includes('-') && cleanDate.endsWith('Z') && cleanDate.match(/-\d{2}:\d{2}Z$/)) {
-        cleanDate = cleanDate.slice(0, -1);
-    }
-    return dayjs(cleanDate);
+/**
+ * Parses both formats: the old '2025-07-02 19:00:52-03:00Z' (an offset plus a trailing Z) and the
+ * current '2025-07-03 01:00:52Z'.
+ */
+function parseReadingDate(date: string): Temporal.Instant {
+    const cleanDate = /[+-]\d{2}:\d{2}Z$/.test(date) ? date.slice(0, -1) : date;
+    return Temporal.Instant.from(cleanDate);
 }
 
 function getDayPart(date: string): 'daytime' | 'nighttime' {
-    const local = parseReadingDate(date).tz('America/Vancouver');
-    const minutes = local.hour() * 60 + local.minute();
+    const local = parseReadingDate(date).toZonedDateTimeISO('America/Vancouver');
+    const minutes = local.hour * 60 + local.minute;
     return minutes >= 6 * 60 && minutes <= 18 * 60 ? 'daytime' : 'nighttime';
 }
 

@@ -1,9 +1,3 @@
-import dayjs, { Dayjs } from 'dayjs';
-import utc from 'dayjs/plugin/utc';
-import timezone from 'dayjs/plugin/timezone';
-dayjs.extend(utc);
-dayjs.extend(timezone);
-
 import { isBefore, isAfter, isSame } from './util';
 import {
     Almanac,
@@ -44,8 +38,6 @@ export type {
  * This makes most sense to be tz that the temperature readings are from.
  */
 import { TIMEZONE } from './days';
-// This doesn't seem to do anything???
-// dayjs.tz.setDefault(TIMEZONE);
 
 import { access, readFile, writeFile } from 'fs/promises';
 
@@ -83,9 +75,9 @@ export function fieldResponseToTemperatureReadings(
             return [];
         }
 
-        // Do not set dayjs.tz here (it will cause incorrect dates). created_at carries its UTC offset
-        // (THINGSPEAK_REQUEST_TIMEZONE), so this is the exact instant; day logic converts to TIMEZONE.
-        return [{ date: dayjs(feed.created_at), value }];
+        // created_at carries its UTC offset (THINGSPEAK_REQUEST_TIMEZONE), e.g. 2026-12-01T00:07:42-08:00,
+        // so it is an exact instant; day logic converts to TIMEZONE where it needs wall-clock time.
+        return [{ date: Temporal.Instant.from(feed.created_at), value }];
     });
 }
 
@@ -391,7 +383,7 @@ export async function processDayFailure(day: string, error: Error): Promise<void
 }
 
 export function updateAlmanac(almanac: AlmanacWithMetadata, temperatureDay: TemperatureDay) {
-    const year = dayjs(temperatureDay.day).year().toString();
+    const year = Temporal.PlainDate.from(temperatureDay.day).year.toString();
     if (!almanac[year]) almanac[year] = JSON.parse(JSON.stringify(EmptyAlmanacYear));
     if (!almanac[ALL]) almanac[ALL] = JSON.parse(JSON.stringify(EmptyAlmanacYear));
 
@@ -426,7 +418,7 @@ export function updateAlmanac(almanac: AlmanacWithMetadata, temperatureDay: Temp
     for (const [k, type] of Object.entries(AlmanacPropertyDesc)) {
         // We know key is 'keyof AlmanacMonth' but it's typing as string, I wonder why ts has this limitation?
 
-        const season = getSeason(dayjs(temperatureDay.day));
+        const season = getSeason(temperatureDay.day);
 
         if (type === 'high' || type === 'low') {
             const key = k as keyof AlmanacHiLows;
@@ -461,12 +453,8 @@ export function updateAlmanac(almanac: AlmanacWithMetadata, temperatureDay: Temp
 }
 
 function toReading(tr: TemperatureReading): Reading {
-    // Convert to UTC before writing to JSON
-    return { date: tr.date.utc().format('YYYY-MM-DD HH:mm:ss[Z]'), value: tr.value };
-}
-
-function dayjsToStr(d: Dayjs) {
-    return `${d.utc().format('YYYY-MM-DD HH:mm:ss[Z]')} UTC=${d.toISOString()}`;
+    // Written to JSON in UTC as 'YYYY-MM-DD HH:mm:ssZ' (seconds truncated), e.g. '2026-11-22 06:59:07Z'
+    return { date: tr.date.toString({ smallestUnit: 'second' }).replace('T', ' '), value: tr.value };
 }
 
 /**
@@ -510,7 +498,7 @@ function updateFirstFreezeSequence(tempReading: TemperatureReading | undefined, 
         if (seq.length < SEQUENCE_SIZE) {
             seq.push(reading);
             seq.sort(ascDateSort);
-        } else if (isBefore(tempReading.date, dayjs(last(seq).date))) {
+        } else if (isBefore(tempReading.date, Temporal.Instant.from(last(seq).date))) {
             seq[seq.length - 1] = reading;
             seq.sort(ascDateSort);
         }
@@ -529,7 +517,7 @@ function updateLastFreezeSequence(tempReading: TemperatureReading | undefined, s
         if (seq.length < SEQUENCE_SIZE) {
             seq.push(reading);
             seq.sort(descDateSort);
-        } else if (isAfter(tempReading.date, dayjs(last(seq).date))) {
+        } else if (isAfter(tempReading.date, Temporal.Instant.from(last(seq).date))) {
             seq[seq.length - 1] = reading;
             seq.sort(descDateSort);
         }
@@ -580,7 +568,7 @@ function getDailyMetrics(
 
 function ascValueThenDateTempReadingSort(a: TemperatureReading, b: TemperatureReading) {
     if (a.value === b.value) {
-        return new Date(a.date.toDate()).getTime() - new Date(b.date.toDate()).getTime();
+        return Temporal.Instant.compare(a.date, b.date);
     }
     return ascValueSort(a, b);
 }
@@ -605,7 +593,7 @@ function descDateSort(a: Reading, b: Reading) {
 }
 
 function ascDateTempReadingSort(a: TemperatureReading, b: TemperatureReading) {
-    return a.date.toDate().getTime() - b.date.toDate().getTime();
+    return Temporal.Instant.compare(a.date, b.date);
 }
 
 function firstFreeze(ascReadings: TemperatureReading[]) {
@@ -629,19 +617,16 @@ function lastFreeze(ascReadings: TemperatureReading[]) {
 
 // Assumes sortAscValue readings
 function getSubsetReadings(td: TemperatureDay) {
-    // TODO: Pacific is [utc - 7], but this will be an hour off during daylight
-
-    // 6am Pacific
-    // const DAY_START = dayjs(`${td.day} 13:00:00-00:00Z`);
-    const DAY_START: Dayjs = dayjs.tz(`${td.day} 06:00:00`, TIMEZONE);
-
-    // DEBUG LOGGING TO REMOVE
-    // console.log(`DAY_START IS`, dayjsToStr(DAY_START));
-    // 6pm Pacific
-    const DAY_END = DAY_START.add(12, 'hour');
-    const PREV_DAY_END = DAY_END.subtract(1, 'day');
-    const NEXT_DAY_START = DAY_START.add(1, 'day');
-    const SUMMER_SPLIT: Dayjs = dayjs.tz(`${td.day.split('-')[0]}-07-01`, TIMEZONE);
+    const date = Temporal.PlainDate.from(td.day);
+    // Daytime is 6am to 6pm Vancouver time; nighttime is the rest of the day.
+    const dayStart = date.toZonedDateTime({ timeZone: TIMEZONE, plainTime: '06:00' });
+    const dayEnd = dayStart.add({ hours: 12 });
+    const DAY_START = dayStart.toInstant();
+    const DAY_END = dayEnd.toInstant();
+    const PREV_DAY_END = dayEnd.subtract({ days: 1 }).toInstant();
+    const NEXT_DAY_START = dayStart.add({ days: 1 }).toInstant();
+    // Midnight starting July 1st in Vancouver
+    const SUMMER_SPLIT = date.with({ month: 7, day: 1 }).toZonedDateTime(TIMEZONE).toInstant();
 
     const daytimeReadings: TemperatureReading[] = [];
     const nighttimeReadings: TemperatureReading[] = [];
@@ -654,38 +639,11 @@ function getSubsetReadings(td: TemperatureDay) {
             (isAfter(r.date, DAY_START) || isSame(r.date, DAY_START)) &&
             (isBefore(r.date, DAY_END) || isSame(r.date, DAY_END))
         ) {
-            // console.log(
-            //     `DAYTIME READING`,
-            //     toReading(r),
-            //     `isAfter`,
-            //     dayjsToStr(DAY_START),
-            //     `isBefore`,
-            //     dayjsToStr(DAY_END)
-            // );
             daytimeReadings.push(r);
         } else if (
             (isAfter(r.date, DAY_END) && isBefore(r.date, NEXT_DAY_START)) ||
             (isBefore(r.date, DAY_START) && isAfter(r.date, PREV_DAY_END))
         ) {
-            // DEBUG LOGGING TO REMOVE
-            // const a = isAfter(r.date, DAY_END) && isBefore(r.date, NEXT_DAY_START);
-            // const b = isBefore(r.date, DAY_START) && isAfter(r.date, PREV_DAY_END);
-            // if (r.value === 0.3125) {
-            //     console.log(
-            //         `NIGHTTIME READING`,
-            //         dayjsToStr(r.date),
-            //         `isAfter`,
-            //         dayjsToStr(DAY_END),
-            //         isAfter(r.date, DAY_END),
-            //         `isBefore`,
-            //         dayjsToStr(DAY_START),
-            //         isBefore(r.date, DAY_START),
-            //         'conditions',
-            //         a,
-            //         b
-            //     );
-            // }
-
             nighttimeReadings.push(r);
         }
 
@@ -704,26 +662,28 @@ function getSubsetReadings(td: TemperatureDay) {
  * The equinox/solstic always fall between two days in the next 10 years so we use the equinoxes and sostices for 2021
  * for a reasonable approximation.
  */
-function getSeason(origDate: Dayjs): Season {
-    // Normalize incoming date's year to the season boundaries year
-    const d = origDate.set('year', 2021);
-    const MARCH_EQUINOX: Dayjs = dayjs('2021-03-20 9:37:00-00:00Z');
-    const JUNE_SOLSTICE: Dayjs = dayjs('2021-06-21 3:32:00-00:00Z');
-    const SEPT_EQUINOX: Dayjs = dayjs('2021-09-22 19:21:00-00:00Z');
-    const DEC_SOLSTICE: Dayjs = dayjs('2021-12-21 15:59:00-00:00Z');
-    const NEXT_MARCH_EQUINOX: Dayjs = dayjs('2022-03-20 9:37:00-00:00Z');
-    const PREV_DEC_SOLSTICE: Dayjs = dayjs('2020-12-21 15:59:00-00:00Z');
+function getSeason(day: string): Season {
+    // Normalize the day's year to the season boundaries year (Feb 29 becomes Feb 28), and compare
+    // the day's midnight UTC with the boundary instants.
+    const d = Temporal.PlainDate.from(day).with({ year: 2021 }).toZonedDateTime('UTC').toInstant();
+    const MARCH_EQUINOX = Temporal.Instant.from('2021-03-20T09:37:00Z');
+    const JUNE_SOLSTICE = Temporal.Instant.from('2021-06-21T03:32:00Z');
+    const SEPT_EQUINOX = Temporal.Instant.from('2021-09-22T19:21:00Z');
+    const DEC_SOLSTICE = Temporal.Instant.from('2021-12-21T15:59:00Z');
+    const NEXT_MARCH_EQUINOX = Temporal.Instant.from('2022-03-20T09:37:00Z');
+    const PREV_DEC_SOLSTICE = Temporal.Instant.from('2020-12-21T15:59:00Z');
+    const ONE_SECOND = { seconds: 1 };
 
-    if (isAfter(d, MARCH_EQUINOX.subtract(1, 'second')) && isBefore(d, JUNE_SOLSTICE)) return 'Spring';
-    else if (isAfter(d, JUNE_SOLSTICE.subtract(1, 'second')) && isBefore(d, SEPT_EQUINOX)) return 'Summer';
-    else if (isAfter(d, SEPT_EQUINOX.subtract(1, 'second')) && isBefore(d, DEC_SOLSTICE)) return 'Fall';
+    if (isAfter(d, MARCH_EQUINOX.subtract(ONE_SECOND)) && isBefore(d, JUNE_SOLSTICE)) return 'Spring';
+    else if (isAfter(d, JUNE_SOLSTICE.subtract(ONE_SECOND)) && isBefore(d, SEPT_EQUINOX)) return 'Summer';
+    else if (isAfter(d, SEPT_EQUINOX.subtract(ONE_SECOND)) && isBefore(d, DEC_SOLSTICE)) return 'Fall';
     else if (
-        (isAfter(d, DEC_SOLSTICE.subtract(1, 'second')) && isBefore(d, NEXT_MARCH_EQUINOX)) ||
-        (isAfter(d, PREV_DEC_SOLSTICE.subtract(1, 'second')) && isBefore(d, MARCH_EQUINOX))
+        (isAfter(d, DEC_SOLSTICE.subtract(ONE_SECOND)) && isBefore(d, NEXT_MARCH_EQUINOX)) ||
+        (isAfter(d, PREV_DEC_SOLSTICE.subtract(ONE_SECOND)) && isBefore(d, MARCH_EQUINOX))
     )
         return 'Winter';
     else {
-        console.log(`Warning: getSeason(${d}) could not be categorized in a season`);
+        console.log(`Warning: getSeason(${day}) could not be categorized in a season`);
         return 'Spring';
     }
 }
@@ -770,38 +730,36 @@ function valueAverage(readings: TemperatureReading[]): MovingAverage {
     };
 }
 
+const MIDNIGHT = new Temporal.PlainTime(0, 0);
+const NOON = new Temporal.PlainTime(12, 0);
+
 /**
- * Finds the nearest reading to a given time, useful for finding say mindnight and noon readings
+ * Finds the reading whose Vancouver time of day is nearest `findTime`, e.g. the midnight and noon
+ * readings. Distance wraps around midnight, so 23:53 is 7 minutes from 00:00.
  */
-// const MIDNIGHT = dayjs('2001-01-01 00:00-07:00Z');
-const MIDNIGHT = dayjs.tz(`2001-01-01 00:00`, TIMEZONE);
-// const NOON = dayjs('2001-01-01 12:00-07:00Z');
-const NOON = dayjs.tz('2001-01-01 12:00', TIMEZONE);
-export function findNearestReadingToTime(findDate: Dayjs, readings: TemperatureReading[]): TemperatureReading {
+export function findNearestReadingToTime(
+    findTime: Temporal.PlainTime,
+    readings: TemperatureReading[]
+): TemperatureReading {
     const DAY_MS = 24 * 60 * 60 * 1000;
-    const timeOfDayMs = (d: Dayjs) => {
-        const inSensorTz = d.tz(TIMEZONE);
-        return (
-            ((inSensorTz.hour() * 60 + inSensorTz.minute()) * 60 + inSensorTz.second()) * 1000 +
-            inSensorTz.millisecond()
-        );
-    };
+    const timeOfDayMs = (t: Temporal.PlainTime) => ((t.hour * 60 + t.minute) * 60 + t.second) * 1000 + t.millisecond;
+    const readingTimeOfDayMs = (instant: Temporal.Instant) =>
+        timeOfDayMs(instant.toZonedDateTimeISO(TIMEZONE).toPlainTime());
     const circularClockDiffMs = (a: number, b: number) => {
         const direct = Math.abs(a - b);
         return Math.min(direct, DAY_MS - direct);
     };
 
-    const desiredTimeMs = timeOfDayMs(findDate);
+    const desiredTimeMs = timeOfDayMs(findTime);
     let closest = readings[0];
-    let closestDiffMs = circularClockDiffMs(timeOfDayMs(closest.date), desiredTimeMs);
+    let closestDiffMs = circularClockDiffMs(readingTimeOfDayMs(closest.date), desiredTimeMs);
 
     for (const r of readings.slice(1)) {
-        const currentDiffMs = circularClockDiffMs(timeOfDayMs(r.date), desiredTimeMs);
+        const currentDiffMs = circularClockDiffMs(readingTimeOfDayMs(r.date), desiredTimeMs);
         if (currentDiffMs < closestDiffMs) {
             closest = r;
             closestDiffMs = currentDiffMs;
         }
     }
-    // console.log(`findNearestReadingToTime(findDate: ${dayjsToStr(findDate)} ...)`);
     return closest;
 }

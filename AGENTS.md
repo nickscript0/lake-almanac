@@ -58,7 +58,8 @@
 ### Runtime & Imports
 
 - Uses **Node.js** runtime with TypeScript
-- Import from npm packages (dayjs, fflate, commander, pg); prefer Node built-ins (`fetch`, `process.loadEnvFile`) over adding packages
+- Import from npm packages (fflate, commander, pg); prefer Node built-ins (`fetch`, `process.loadEnvFile`, `Temporal` for dates and times) over adding packages
+- Dates are `Temporal` values: `Temporal.Instant` for readings, `ZonedDateTime` in `TIMEZONE` for wall-clock logic, `'YYYY-MM-DD'` strings or `PlainDate` for days. Compare instants with `Temporal.Instant.compare` (or `src/util.ts`), never `<`/`-`
 - No `.ts` extensions in relative imports
 - External imports at top, relative imports after
 

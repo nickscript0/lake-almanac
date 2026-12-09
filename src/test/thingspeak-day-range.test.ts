@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { TIMEZONE, startOfDayInstant, thingSpeakDayRange } from '../days';
+import { addDays, startOfDayInstant, thingSpeakDayRange } from '../days';
 import { thingSpeakDayUrl } from '../thingspeak-sensor-api';
 
 /** UTC offset of a zone at an instant, as '+HH:MM'/'-HH:MM', from the runtime's own tz data. */
@@ -41,7 +41,7 @@ describe('thingSpeakDayRange', () => {
 
     test('summer and pre-2026 days are midnight to midnight, as before', () => {
         for (const day of ['2026-07-15', '2026-10-31', '2025-01-15', '2025-03-09', '2025-11-02', '2018-10-06']) {
-            const next = startOfDayInstant(day).add(30, 'hour').tz(TIMEZONE).format('YYYY-MM-DD');
+            const next = addDays(day, 1);
             assert.deepEqual(thingSpeakDayRange(day), { start: `${day} 00:00:00`, end: `${next} 00:00:00` }, day);
         }
     });
@@ -58,9 +58,9 @@ describe('thingSpeakDayRange', () => {
         });
         let day = '2025-01-01';
         while (day < '2028-01-01') {
-            const instant = startOfDayInstant(day).toDate();
+            const instant = new Date(startOfDayInstant(day).epochMilliseconds);
             assert.equal(vancouver.format(instant), `${day}, 00:00`, day);
-            day = startOfDayInstant(day).add(26, 'hour').tz(TIMEZONE).format('YYYY-MM-DD');
+            day = addDays(day, 1);
         }
     });
 

@@ -5,9 +5,9 @@
 import { loadEnvFiles } from '../src/env';
 import { Command } from 'commander';
 import { existsSync } from 'fs';
-import dayjs from 'dayjs';
 import { loadArchivedDay } from '../src/archive-storage';
 import { saveDayToDatabase, closeDatabase } from '../src/database';
+import { addDays, isValidDayString, listDays } from '../src/days';
 import { SensorConfig, resolveSensorConfigs, supportsSensorDay } from '../src/sensor-config';
 
 // Load environment variables from .env.local (and .env as fallback)
@@ -22,7 +22,7 @@ interface BackfillResult {
 }
 
 function getArchiveFilePath(sensor: SensorConfig, date: string): string {
-    const year = dayjs(date).year();
+    const year = Temporal.PlainDate.from(date).year;
     return `${sensor.archiveRoot}/${year}/${date}.zip`;
 }
 
@@ -71,17 +71,14 @@ async function backfillDate(sensor: SensorConfig, date: string): Promise<Backfil
     }
 }
 
+/** Days from startDate to endDate, both inclusive. */
 function generateDateRange(startDate: string, endDate: string): string[] {
-    const dates: string[] = [];
-    let current = dayjs(startDate);
-    const end = dayjs(endDate);
-
-    while (current.isBefore(end) || current.isSame(end)) {
-        dates.push(current.format('YYYY-MM-DD'));
-        current = current.add(1, 'day');
+    for (const date of [startDate, endDate]) {
+        if (!isValidDayString(date)) {
+            throw new Error(`Invalid date format: ${date}. Use YYYY-MM-DD format.`);
+        }
     }
-
-    return dates;
+    return listDays(startDate, addDays(endDate, 1));
 }
 
 async function main() {
@@ -137,7 +134,7 @@ Note: This script only processes dates that have archived JSON files.
         }
 
         for (const date of datesToProcess) {
-            if (!dayjs(date).isValid()) {
+            if (!isValidDayString(date)) {
                 console.error(`Error: Invalid date format: ${date}. Use YYYY-MM-DD format.`);
                 process.exit(1);
             }

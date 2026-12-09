@@ -1,12 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import dayjs, { Dayjs } from 'dayjs';
-import utc from 'dayjs/plugin/utc';
-import timezone from 'dayjs/plugin/timezone';
 import { readFile } from 'fs/promises';
-
-dayjs.extend(utc);
-dayjs.extend(timezone);
 
 import { frToOutdoorReadingDay, updateAlmanac, findNearestReadingToTime } from '../almanac';
 import { AlmanacWithMetadata, AlmanacYear, Sequence, Reading } from '../types';
@@ -56,16 +50,13 @@ describe('almanac', () => {
         assert.deepEqual(alm, expectedAlm);
     });
 
-    function toDjs(d: { date: string; value: number }) {
-        let cleanDate = d.date;
-        // Legacy fixtures sometimes include both an offset and trailing Z (e.g. -08:00Z).
-        // Normalize before parsing so behavior is stable across host timezones.
-        if (cleanDate.match(/[+-]\d{2}:\d{2}Z$/)) {
-            cleanDate = cleanDate.slice(0, -1);
-        }
-        // Normalize to an ISO-like shape so offset parsing is consistent.
-        cleanDate = cleanDate.replace(' ', 'T');
-        return { date: dayjs(cleanDate), value: d.value };
+    /** Parses a fixture date such as '2021-01-02 00:09:32-08:00Z' (an offset plus a trailing Z). */
+    function parseFixtureDate(date: string): Temporal.Instant {
+        return Temporal.Instant.from(date.replace(/([+-]\d{2}:\d{2})Z$/, '$1'));
+    }
+
+    function toTemperatureReading(d: { date: string; value: number }) {
+        return { date: parseFixtureDate(d.date), value: d.value };
     }
 
     const testDay = [
@@ -234,29 +225,39 @@ describe('almanac', () => {
             { date: '2021-01-02 23:53:06-08:00Z', value: 1.5625 },
         ];
 
-        const noon = dayjs('2001-01-01 12:00:00-08:00Z');
-        const nearestNoon = findNearestReadingToTime(noon, testDay.map(toDjs));
-        assert.equal(nearestNoon.date.toISOString(), '2021-01-02T12:00:16.000Z');
+        // 12:00:59 Vancouver time (the 11:51:21 reading is further away)
+        const nearestNoon = findNearestReadingToTime(new Temporal.PlainTime(12), testDay.map(toTemperatureReading));
+        assert.equal(nearestNoon.date.toString(), '2021-01-02T20:00:59Z');
 
-        const midnight = dayjs('2001-01-01 00:00:00-08:00Z');
-        const nearestMidnight = findNearestReadingToTime(midnight, testDayMidnightBug.map(toDjs));
-        assert.equal(nearestMidnight.date.toISOString(), '2021-01-03T07:53:06.000Z');
+        // 23:53:06 is 7 minutes before midnight, 00:09:32 is 9 minutes after it
+        const nearestMidnight = findNearestReadingToTime(
+            new Temporal.PlainTime(0),
+            testDayMidnightBug.map(toTemperatureReading)
+        );
+        assert.equal(nearestMidnight.date.toString(), '2021-01-03T07:53:06Z');
     });
 
-    test('Minimal ADT bug', () => {
-        /**
-         * This is the minimal example of the dayjs.tz plugin failing during DST described in the README.
-         * This test likely only fails during DST, as it is currently passing on Nov 10, 2022 (Atlantic Standard Time), confirmed yes failing on Aug 27, 2023 (ADT).
-         */
-        const d1 = '2021-01-02 17:07:54';
-        const d2 = '2021-01-02 18:00:00';
-
-        // Server in AST returns false, UTC returns false
-        assert.equal(dayjs(d1).isAfter(dayjs(d2)), false);
-        // Server in AST returns true, UTC returns false
-        assert.equal(dayjs.tz(d1, 'America/Vancouver').isAfter(dayjs.tz(d2, 'America/Vancouver')), false);
-        // Server in AST returns false, UTC returns flase
-        assert.equal(dayjs(d1).tz('America/Vancouver').isAfter(dayjs(d2).tz('America/Vancouver')), false);
+    test('updateAlmanac does not depend on the machine time zone', async () => {
+        const responses = await Promise.all(
+            ['2020-05-10', '2020-07-15', '2020-09-30', '2020-12-10', '2021-01-02'].map(readDayResponse)
+        );
+        const original = process.env.TZ;
+        try {
+            const results = ['UTC', 'America/Halifax', 'Asia/Tokyo', 'Pacific/Kiritimati', 'Pacific/Pago_Pago'].map(
+                (tz) => {
+                    process.env.TZ = tz;
+                    const alm = {};
+                    for (const response of responses) {
+                        updateAlmanac(alm, { readings: frToOutdoorReadingDay(response.json), day: response.day });
+                    }
+                    return alm;
+                }
+            );
+            for (const alm of results.slice(1)) assert.deepEqual(alm, results[0]);
+        } finally {
+            if (original === undefined) delete process.env.TZ;
+            else process.env.TZ = original;
+        }
     });
 
     test('Should match old almanac output', async () => {
@@ -276,22 +277,11 @@ describe('almanac', () => {
 
         // Helper function to normalize dates to UTC for comparison
         function normalizeReadings(readings: Reading[]): Reading[] {
-            return readings.map((reading) => {
-                // Parse the date string and convert to UTC, preserving the actual moment in time
-                // This handles both old format (2025-07-02 19:00:52-03:00Z) and new format (2025-07-03T01:00:52Z)
-                let cleanDate = reading.date;
-
-                // Remove trailing Z if there's already a timezone offset (old format)
-                if (cleanDate.includes('-') && cleanDate.endsWith('Z') && cleanDate.match(/-\d{2}:\d{2}Z$/)) {
-                    cleanDate = cleanDate.slice(0, -1);
-                }
-
-                const utcDate = dayjs(cleanDate).utc().format();
-                return {
-                    ...reading,
-                    date: utcDate,
-                };
-            });
+            // Handles both the old format (2025-07-02 19:00:52-03:00Z) and the current one (2025-07-03 01:00:52Z)
+            return readings.map((reading) => ({
+                ...reading,
+                date: parseFixtureDate(reading.date).toString({ smallestUnit: 'second' }),
+            }));
         }
 
         const day1 = await readDayResponse('2025-07-01');

@@ -1,6 +1,4 @@
-import dayjs, { Dayjs } from 'dayjs';
-import { isBefore } from './util';
-import { THINGSPEAK_REQUEST_TIMEZONE, thingSpeakDayRange } from './days';
+import { THINGSPEAK_REQUEST_TIMEZONE, isValidDayString, thingSpeakDayRange } from './days';
 
 // Thingspeak API response
 export interface FieldResponse {
@@ -75,10 +73,9 @@ export function thingSpeakDayUrl(day: string, channelId: string): string {
 
 // day of form '2021-07-02'
 export async function fetchThingSpeakDay(day: string, config: ThingSpeakRequestConfig): Promise<DayResponse> {
-    const startDayjs = dayjs(day);
-    // Assert day is valid
-    if (!startDayjs.isValid()) throw new Error(`Invalid day requested ${day}`);
-    if (isBefore(startDayjs, dayjs(config.earliestRecord)))
+    if (!isValidDayString(day)) throw new Error(`Invalid day requested ${day}`);
+    // Both are 'YYYY-MM-DD', so string order is date order.
+    if (day < config.earliestRecord)
         throw new Error(`Invalid day requested ${day}, no data before ${config.earliestRecord}`);
 
     const url = thingSpeakDayUrl(day, config.channelId);

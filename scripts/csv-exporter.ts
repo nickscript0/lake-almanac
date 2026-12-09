@@ -5,11 +5,11 @@
  * Example: csv-exporter.ts 2020-01-01 2020-12-31 lake-data-2020.csv
  */
 import { Command } from 'commander';
-import dayjs, { Dayjs } from 'dayjs';
 import { createWriteStream } from 'fs';
 
 import { loadArchivedDay } from '../src/archive-storage';
 import { transformFieldResponseToReadings } from '../src/database';
+import { isValidDayString, listDays } from '../src/days';
 import { SensorConfig, resolveSensorConfigs, supportsSensorDay } from '../src/sensor-config';
 
 interface CsvRow {
@@ -26,10 +26,11 @@ interface CsvRow {
 async function main() {
     const config = parseArgs();
 
-    console.log(`Exporting data from ${config.start.format('YYYY-MM-DD')} to ${config.end.format('YYYY-MM-DD')}`);
+    console.log(`Exporting data from ${config.start} to ${config.end}`);
     console.log(`Output file: ${config.outputFile}`);
 
-    const numDays = config.end.diff(config.start, 'day');
+    const days = listDays(config.start, config.end);
+    const numDays = days.length;
     let processedDays = 0;
     let totalRowsBeforeDedup = 0;
     let skippedDays = 0;
@@ -41,8 +42,7 @@ async function main() {
         console.log(`Processing sensor: ${sensor.key}`);
 
         for (let i = 0; i < numDays; i++) {
-            const curDay = config.start.add(i, 'day');
-            const dayString = curDay.format('YYYY-MM-DD');
+            const dayString = days[i];
 
             if (!supportsSensorDay(sensor, dayString)) {
                 continue;
@@ -125,7 +125,7 @@ async function main() {
     console.log(`FROM '${config.outputFile}' WITH (FORMAT CSV, HEADER);`);
 }
 
-function parseArgs(): { start: Dayjs; end: Dayjs; outputFile: string; sensors: SensorConfig[] } {
+function parseArgs(): { start: string; end: string; outputFile: string; sensors: SensorConfig[] } {
     const program = new Command();
     program
         .argument('[start-date]', 'Start date (YYYY-MM-DD)')
@@ -156,18 +156,19 @@ The script will create a CSV file suitable for PostgreSQL COPY command.
     const endInput = args[1];
     const outputFile = args[2] || 'lake-data-export.csv';
 
-    const start = dayjs(startInput);
-    const end = dayjs(endInput);
+    const start = startInput;
+    const end = endInput;
 
-    if (!start.isValid()) {
+    if (!isValidDayString(start)) {
         console.error(`Error: Invalid start date: ${startInput}`);
         process.exit(1);
     }
-    if (!end.isValid()) {
+    if (!isValidDayString(end)) {
         console.error(`Error: Invalid end date: ${endInput}`);
         process.exit(1);
     }
-    if (end.isBefore(start)) {
+    // Both are 'YYYY-MM-DD', so string order is date order.
+    if (end < start) {
         console.error(`Error: End date must be after start date`);
         process.exit(1);
     }
@@ -210,6 +211,14 @@ function escapeCSVField(value: string): string {
     return value;
 }
 
+function parseInstant(timestamp: string): Temporal.Instant | undefined {
+    try {
+        return Temporal.Instant.from(timestamp);
+    } catch {
+        return undefined;
+    }
+}
+
 function calculateTimestampGaps(timestampData: Array<{ timestamp: string; dayFile: string }>): {
     totalGaps: number;
     avgGapMinutes: number;
@@ -223,9 +232,9 @@ function calculateTimestampGaps(timestampData: Array<{ timestamp: string; dayFil
 
     // Sort timestamps chronologically
     const sortedData = timestampData
-        .map((item) => ({ ...item, dayjsTimestamp: dayjs(item.timestamp) }))
-        .filter((item) => item.dayjsTimestamp.isValid())
-        .sort((a, b) => a.dayjsTimestamp.valueOf() - b.dayjsTimestamp.valueOf());
+        .map((item) => ({ ...item, instant: parseInstant(item.timestamp) }))
+        .filter((item): item is typeof item & { instant: Temporal.Instant } => item.instant !== undefined)
+        .sort((a, b) => Temporal.Instant.compare(a.instant, b.instant));
 
     if (sortedData.length < 2) {
         return null;
@@ -239,7 +248,8 @@ function calculateTimestampGaps(timestampData: Array<{ timestamp: string; dayFil
     for (let i = 1; i < sortedData.length; i++) {
         // Only count gaps between different files
         if (sortedData[i].dayFile !== sortedData[i - 1].dayFile) {
-            const gapMinutes = sortedData[i].dayjsTimestamp.diff(sortedData[i - 1].dayjsTimestamp, 'minute', true);
+            const gapMinutes =
+                (sortedData[i].instant.epochMilliseconds - sortedData[i - 1].instant.epochMilliseconds) / 60_000;
             gaps.push(gapMinutes);
 
             // Track gaps larger than 10 minutes
