@@ -18,5 +18,12 @@ CREATE TABLE lake_temperature_readings (
 CREATE INDEX lake_temperature_readings_channel_date_idx
           ON lake_temperature_readings (channel_id, date_recorded DESC);
 
--- turn it into a hypertable
-SELECT create_hypertable('lake_temperature_readings', 'date_recorded');
+-- turn it into a hypertable (7-day chunks, TimescaleDB's default).
+-- create_default_indexes => FALSE skips TimescaleDB's extra
+-- (date_recorded DESC) index: the two indexes above cover every query, and
+-- the production database has no such index.
+SELECT create_hypertable(
+    'lake_temperature_readings',
+    'date_recorded',
+    create_default_indexes => FALSE
+);
