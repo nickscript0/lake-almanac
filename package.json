@@ -17,7 +17,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit -p tsconfig.check.json",
-    "test:coverage": "tsx --test --experimental-test-coverage --test-coverage-exclude=\"src/test/**\" \"src/test/**/*.test.ts\""
+    "test:coverage": "tsx --test --experimental-test-coverage --test-coverage-exclude=\"src/test/**\" \"src/test/**/*.test.ts\"",
+    "classify-missed-days": "tsx scripts/classify-missed-days.ts"
   },
   "repository": {
     "type": "git",

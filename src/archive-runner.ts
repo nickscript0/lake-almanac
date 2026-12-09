@@ -2,7 +2,8 @@
  * The archiver's per-day loop, separated from CLI parsing so it can be tested with fake I/O.
  */
 import { fetchThingSpeakDay, DayResponse } from './thingspeak-sensor-api';
-import { isSensorDayProcessed, processSensorDay, processSensorDayFailure } from './almanac';
+import { isSensorDayProcessed, isSensorDaySettled, processSensorDay, processSensorDayFailure } from './almanac';
+import { NoDataError, describeFailure } from './errors';
 import { loadArchivedDay, saveArchivedDay } from './archive-storage';
 import { SensorConfig, supportsSensorDay } from './sensor-config';
 
@@ -11,6 +12,11 @@ export interface ArchiveOptions {
     useLocalArchive: boolean;
     /** Reprocess days the almanac already has. */
     force: boolean;
+    /**
+     * Also skip days recorded as outages (the daily catch-up run). Off for explicit date ranges, so
+     * a wrongly recorded outage can be re-fetched by naming its date.
+     */
+    skipOutageDays?: boolean;
 }
 
 export interface ArchiveDeps {
@@ -18,6 +24,7 @@ export interface ArchiveDeps {
     loadArchivedDay: (sensor: SensorConfig, day: string) => Promise<DayResponse>;
     saveArchivedDay: (sensor: SensorConfig, response: DayResponse) => Promise<void>;
     isSensorDayProcessed: (sensor: SensorConfig, day: string) => Promise<boolean>;
+    isSensorDaySettled: (sensor: SensorConfig, day: string) => Promise<boolean>;
     processSensorDay: (sensor: SensorConfig, response: DayResponse, force: boolean) => Promise<void>;
     processSensorDayFailure: (sensor: SensorConfig, day: string, error: Error) => Promise<void>;
 }
@@ -28,6 +35,7 @@ export const defaultArchiveDeps: ArchiveDeps = {
     loadArchivedDay,
     saveArchivedDay,
     isSensorDayProcessed,
+    isSensorDaySettled,
     processSensorDay,
     processSensorDayFailure,
 };
@@ -57,7 +65,8 @@ export async function archiveDays(
             const label = `${sensor.key} ${day}`;
 
             // Check before fetching so already-processed days cost no API call and no archive write.
-            if (!options.force && (await deps.isSensorDayProcessed(sensor, day))) {
+            const done = options.skipOutageDays ? deps.isSensorDaySettled : deps.isSensorDayProcessed;
+            if (!options.force && (await done(sensor, day))) {
                 console.log(`Day ${day} already processed for sensor ${sensor.key}, skipping.`);
                 summary.skipped.push(label);
                 continue;
@@ -77,7 +86,11 @@ export async function archiveDays(
                 await deps.processSensorDay(sensor, response, options.force);
             } catch (error) {
                 const err = error instanceof Error ? error : new Error(String(error));
-                console.error(`Failed to process ${sensor.key} day ${day}:`, err.message);
+                // Archive empty responses too, so a rebuild from the archive sees the same thing.
+                if (err instanceof NoDataError && err.response && options.saveResponses && !options.useLocalArchive) {
+                    await deps.saveArchivedDay(sensor, err.response);
+                }
+                console.error(`Failed to process ${sensor.key} day ${day} (${describeFailure(err)}):`, err.message);
                 summary.failed.push(label);
                 await deps.processSensorDayFailure(sensor, day, err);
             }

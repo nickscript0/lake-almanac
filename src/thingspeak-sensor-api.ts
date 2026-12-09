@@ -1,4 +1,5 @@
 import { THINGSPEAK_REQUEST_TIMEZONE, isValidDayString, thingSpeakDayRange } from './days';
+import { FetchError, NoDataError } from './errors';
 
 // Thingspeak API response
 export interface FieldResponse {
@@ -81,16 +82,26 @@ export async function fetchThingSpeakDay(day: string, config: ThingSpeakRequestC
     const url = thingSpeakDayUrl(day, config.channelId);
     console.log(`fetch`, url);
 
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText} for day ${day}`);
+    let json: FieldResponse;
+    try {
+        const response = await fetch(url);
+        if (!response.ok) {
+            throw new FetchError(
+                day,
+                `HTTP ${response.status}: ${response.statusText} for day ${day}`,
+                response.status
+            );
+        }
+        json = (await response.json()) as FieldResponse;
+    } catch (error) {
+        if (error instanceof FetchError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        throw new FetchError(day, `Request failed for day ${day}: ${message}`);
     }
 
-    const json: FieldResponse = (await response.json()) as FieldResponse;
-
-    // Validate that we got meaningful data
+    // The empty response travels with the error so callers can still archive it.
     if (!json.feeds || json.feeds.length === 0) {
-        throw new Error(`No data feeds returned for day ${day}`);
+        throw new NoDataError(day, `No data feeds returned for day ${day}`, { json, day });
     }
 
     return { json, day };

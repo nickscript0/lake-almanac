@@ -70,6 +70,7 @@ already contain: re-applying a day adds its readings to the averages a second ti
     Usually only yesterday is new and every other day is skipped without a fetch. If a scheduled
     run is dropped or delayed past midnight, the next run picks up the day it missed. Days that
     came back empty or failed (`missedDays`) are retried on each run while they are in the window.
+    Days recorded as outages (`outageDays`) are skipped; pass explicit dates to re-fetch one.
 
 ### Processed-day tracking
 
@@ -77,6 +78,40 @@ Each almanac's `_metadata.processedRanges` lists the days that have been applied
 `[first, last]` ranges. That list, not `startDate`/`endDate`, decides whether a day is skipped, so a
 day missing from the middle of the range is not treated as processed. Files written before this
 field existed are migrated as `[startDate, endDate]` minus `missedDays`.
+
+### Missed days vs outage days
+
+- `missedDays`: days we have no data for yet. The ThingSpeak request failed, the feed came back
+  empty, or (with `--use-local-archive`) there is no zip. The daily run retries them while they are
+  in its 7-day window.
+- `outageDays`: days the sensor really recorded nothing. They are never retried automatically.
+
+A day only moves from `missedDays` to `outageDays` once it is older than the catch-up window and
+the archived ThingSpeak `entry_id`s prove it: entry_ids are consecutive per channel, so if the last
+id archived before the day and the first id after it have nothing missing between them, there was
+no data to lose. After every archiver run, older missed days are checked this way. Days with
+missing ids are archive gaps; they stay in `missedDays` and the run logs a warning with the command
+to re-fetch them. With `--save-responses`, empty responses are archived too (a zip with
+`"feeds": []`), so a rebuild from the archive reaches the same result.
+
+If a day was recorded as an outage by mistake, re-fetch it with explicit dates
+(`npm run archiver -- --save-responses <day> <day+1>`). If data comes back, it is applied and the
+day is removed from `outageDays`. You can also move the date back to `missedDays` by hand.
+
+### Classify Missed Days
+
+Reports, offline from `output/responses-archive/`, whether each missed day is a sensor outage or a
+gap in our archive (with how many entries are missing):
+
+```bash
+# Read-only report for both sensors (exits 2 if any archive gap is found)
+npm run classify-missed-days
+
+# Also move confirmed outages older than the catch-up window to outageDays
+npm run classify-missed-days -- --sensor lake-water --write
+```
+
+For an archive gap, re-fetch the day with `npm run archiver -- --save-responses <day> <day+1>`.
 
 ### Retry Missed Days
 
@@ -98,7 +133,7 @@ npm run retry-missed-days -- --help
 
 The retry utility will:
 
-- Read the current almanac output file(s) to find all missed days
+- Read the current almanac output file(s) to find all missed days (outage days are not retried)
 - Attempt to fetch data for each missed day from the ThingSpeak API
 - Update the almanac with successful retrievals
 - Remove successfully retrieved days from the missed days list
@@ -162,7 +197,8 @@ npm run check-db-gaps -- --help
 
 The gap checker will:
 
-- Identify missing dates in the database temperature readings table per sensor/channel
+- Identify missing America/Vancouver days in the database temperature readings table per sensor/channel
+- Not count days the almanac records as sensor outages (`outageDays`); it prints how many it excluded
 - Show the latest date with data in the database for each sensor checked
 - Provide suggestions for backfilling missing data using existing tools
 - Support checking recent periods or specific date ranges

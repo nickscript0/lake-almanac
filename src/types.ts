@@ -10,7 +10,16 @@ export type LakeWaterAlmanacMetricKey = 'deepWater' | 'lakeAir' | 'surfaceWater'
 export interface AlmanacMetadata {
     startDate?: string; // First day with data (YYYY-MM-DD)
     endDate?: string; // Last day with data (YYYY-MM-DD)
-    missedDays: string[]; // Array of missed days (YYYY-MM-DD)
+    /**
+     * Days we have no data for yet (YYYY-MM-DD): the fetch failed, the response was empty, or the
+     * archive has no zip. The daily run retries them while they are in its catch-up window.
+     */
+    missedDays: string[];
+    /**
+     * Days the sensor recorded nothing (YYYY-MM-DD), confirmed by consecutive ThingSpeak entry_ids
+     * across the day. Never retried automatically; absent in files written before it existed.
+     */
+    outageDays?: string[];
     /**
      * Days applied to the almanac, as sorted inclusive [first, last] ranges. This is the source of
      * truth for "already processed"; startDate/endDate only describe the overall span.

@@ -45,6 +45,7 @@ import { NumericValue, FieldResponse, DayResponse } from './thingspeak-sensor-ap
 import { saveDayToDatabase } from './database';
 import { LakeWaterSensorConfig, SensorConfig, getSensorConfig } from './sensor-config';
 import { addDayToRanges, ensureProcessedRanges, isDayProcessed } from './processed-days';
+import { describeFailure } from './errors';
 
 // The size of metric sequences to store e.g., top N coldest days
 const SEQUENCE_SIZE = 5;
@@ -211,17 +212,45 @@ function updateMetadataForSuccessfulDay(almanac: AlmanacWithMetadata, day: strin
     if (missedIndex !== -1) {
         metadata.missedDays.splice(missedIndex, 1);
     }
+
+    // A day recorded as an outage that later yields data (a manual re-fetch) was not an outage.
+    removeOutageDay(metadata, day);
+}
+
+function removeOutageDay(metadata: AlmanacMetadata, day: string): void {
+    if (!metadata.outageDays) return;
+    metadata.outageDays = metadata.outageDays.filter((outageDay) => outageDay !== day);
+    if (metadata.outageDays.length === 0) delete metadata.outageDays;
 }
 
 function addMissedDay(almanac: AlmanacWithMetadata, day: string): void {
     initializeMetadata(almanac);
     const metadata = almanac._metadata!;
 
+    // A confirmed outage stays an outage when a manual re-fetch still finds nothing.
+    if (metadata.outageDays?.includes(day)) {
+        return;
+    }
+
     // Add to missed days if not already present
     if (!metadata.missedDays.includes(day)) {
         metadata.missedDays.push(day);
         metadata.missedDays.sort(); // Keep sorted for easier reading
     }
+}
+
+/**
+ * Moves `day` from missedDays to outageDays. Returns false (and changes nothing) when the day is
+ * not in missedDays.
+ */
+export function markMissedDayAsOutage(almanac: AlmanacWithMetadata, day: string): boolean {
+    const metadata = almanac._metadata;
+    if (!metadata || !metadata.missedDays.includes(day)) {
+        return false;
+    }
+    metadata.missedDays = metadata.missedDays.filter((missedDay) => missedDay !== day);
+    metadata.outageDays = [...new Set([...(metadata.outageDays ?? []), day])].sort();
+    return true;
 }
 
 export function applyFieldResponseToAlmanac(
@@ -338,7 +367,7 @@ export async function processSensorDayFailure(sensor: SensorConfig, day: string,
         await writeJsonFile(sensor.outputPath, lakeWaterAlmanac);
     }
 
-    console.log(`Recorded missed day ${day} for sensor ${sensor.key} due to error:`, error.message);
+    console.log(`Recorded missed day ${day} for sensor ${sensor.key} (${describeFailure(error)}):`, error.message);
 }
 
 /**
@@ -355,6 +384,54 @@ export async function isSensorDayProcessed(sensor: SensorConfig, day: string): P
     return sensor.metrics.every((metric) =>
         isDayProcessed(day, getLakeWaterMetricAlmanac(lakeWaterAlmanac, metric.key)._metadata)
     );
+}
+
+/**
+ * True when every metric of `sensor` has `day` either applied or recorded as an outage. The daily
+ * catch-up run skips these; an explicit date range only skips processed days, so an outage can
+ * be re-fetched by hand.
+ */
+export async function isSensorDaySettled(sensor: SensorConfig, day: string): Promise<boolean> {
+    const settled = (metadata: AlmanacMetadata | undefined) =>
+        isDayProcessed(day, metadata) || (metadata?.outageDays ?? []).includes(day);
+    if (sensor.kind === 'single') {
+        return settled((await getAlmanacFromPath(sensor.outputPath))._metadata);
+    }
+    const lakeWaterAlmanac = await getLakeWaterAlmanacFile(sensor.outputPath);
+    return sensor.metrics.every((metric) => settled(getLakeWaterMetricAlmanac(lakeWaterAlmanac, metric.key)._metadata));
+}
+
+/** Days that are an outage for every metric of `sensor`, i.e. the channel recorded nothing usable. */
+export async function getOutageDaysForSensor(sensor: SensorConfig): Promise<string[]> {
+    if (sensor.kind === 'single') {
+        return [...((await getAlmanacFromPath(sensor.outputPath))._metadata?.outageDays ?? [])].sort();
+    }
+    const lakeWaterAlmanac = await getLakeWaterAlmanacFile(sensor.outputPath);
+    const perMetric = sensor.metrics.map(
+        (metric) => new Set(getLakeWaterMetricAlmanac(lakeWaterAlmanac, metric.key)._metadata?.outageDays ?? [])
+    );
+    return [...perMetric[0]].filter((day) => perMetric.every((days) => days.has(day))).sort();
+}
+
+/**
+ * Moves each of `days` from missedDays to outageDays in every metric of `sensor` that has it
+ * missed, and writes the file. Returns the days that moved in at least one metric.
+ */
+export async function markSensorOutageDays(sensor: SensorConfig, days: string[]): Promise<string[]> {
+    const moved = new Set<string>();
+    if (sensor.kind === 'single') {
+        const almanac = await getAlmanacFromPath(sensor.outputPath);
+        days.forEach((day) => markMissedDayAsOutage(almanac, day) && moved.add(day));
+        if (moved.size > 0) await writeJsonFile(sensor.outputPath, almanac);
+    } else {
+        const lakeWaterAlmanac = await getLakeWaterAlmanacFile(sensor.outputPath);
+        sensor.metrics.forEach((metric) => {
+            const almanac = getLakeWaterMetricAlmanac(lakeWaterAlmanac, metric.key);
+            days.forEach((day) => markMissedDayAsOutage(almanac, day) && moved.add(day));
+        });
+        if (moved.size > 0) await writeJsonFile(sensor.outputPath, lakeWaterAlmanac);
+    }
+    return [...moved].sort();
 }
 
 export async function getMissedDaysForSensor(sensor: SensorConfig): Promise<string[]> {

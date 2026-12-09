@@ -73,6 +73,24 @@ export function startOfDayInstant(day: string): Temporal.Instant {
     return Temporal.PlainDate.from(day).toZonedDateTime(TIMEZONE).toInstant();
 }
 
+/** The Vancouver day an instant falls on. */
+export function dayOfInstant(instant: Temporal.Instant): string {
+    return instant.toZonedDateTimeISO(TIMEZONE).toPlainDate().toString();
+}
+
+/**
+ * Vancouver days covered by UTC hour buckets (epoch hours, i.e. floor(epochSeconds / 3600)).
+ * Vancouver's offset is a whole number of hours, so an hour never spans two of its days.
+ */
+export function daysFromEpochHours(epochHours: number[]): Set<string> {
+    return new Set(epochHours.map((hour) => dayOfInstant(Temporal.Instant.fromEpochMilliseconds(hour * 3_600_000))));
+}
+
+/** Today's date in Vancouver. */
+export function todayInVancouver(now: Temporal.Instant = Temporal.Now.instant()): string {
+    return dayOfInstant(now);
+}
+
 /**
  * The `start`/`end` values for a ThingSpeak request covering exactly one Vancouver day, written as
  * wall-clock times in THINGSPEAK_REQUEST_TIMEZONE. In winter (Vancouver UTC-7, Los Angeles UTC-8)

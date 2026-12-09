@@ -10,6 +10,7 @@ import { fetchThingSpeakDay } from './thingspeak-sensor-api';
 import { getMissedDaysForSensor, processSensorDay, processSensorDayFailure } from './almanac';
 import { resolveSensorConfigs } from './sensor-config';
 import { saveArchivedDay } from './archive-storage';
+import { NoDataError, describeFailure } from './errors';
 
 async function main() {
     const options = parseArgs();
@@ -42,7 +43,10 @@ async function main() {
                     console.log(`✓ Successfully processed ${sensor.key} day ${day}`);
                 } catch (error) {
                     const err = error instanceof Error ? error : new Error(String(error));
-                    console.error(`✗ Failed to retry ${sensor.key} day ${day}:`, err.message);
+                    if (err instanceof NoDataError && err.response && options.saveResponses) {
+                        await saveArchivedDay(sensor, err.response);
+                    }
+                    console.error(`✗ Failed to retry ${sensor.key} day ${day} (${describeFailure(err)}):`, err.message);
 
                     if (!options.removeFailedRetries) {
                         await processSensorDayFailure(sensor, day, err);
@@ -78,6 +82,8 @@ function parseArgs(): {
 Usage: retry-missed-days.ts [options]
 
 Retries fetching data for all days marked as missed in the almanac metadata.
+Days recorded as outages (outageDays) are not retried; re-fetch one with
+  npm run archiver -- --save-responses <day> <day+1>
 
 Options:
   --save-responses         Save successful API responses to archive
