@@ -4,6 +4,7 @@
 -- A plain Postgres table. It was a TimescaleDB hypertable until December
 -- 2026; lake-almanac's schema/migrate_hypertable_to_plain_table.sql converts an
 -- existing hypertable (see its header for the rollback and cleanup scripts).
+-- Why: lake-almanac's docs/decisions/0001-plain-postgres-instead-of-timescaledb.md
 
 CREATE TABLE lake_temperature_readings (
     date_recorded TIMESTAMP WITH TIME ZONE NOT NULL,
