@@ -48,3 +48,10 @@ jobs:
           else
             echo "No changes to commit in output/ directory."
           fi
+      # A failed database insert only logs a warning in the archiver, so check here that every day
+      # of the last week the almanac has also has rows in the database. Runs after the commit so it
+      # never blocks saving the almanac; the job goes red and the log names the backfill command.
+      - name: Check database for missing days
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npm run check-db-gaps -- --recent 7 --fail-on-gaps

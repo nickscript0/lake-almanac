@@ -7,7 +7,7 @@ import { Command } from 'commander';
 // Load environment variables from .env.local (and .env as fallback)
 loadEnvFiles();
 import { Pool } from 'pg';
-import { getOutageDaysForSensor } from '../src/almanac';
+import { getMissedDaysForSensor, getOutageDaysForSensor } from '../src/almanac';
 import {
     addDays,
     dayOfInstant,
@@ -17,16 +17,8 @@ import {
     startOfDayInstant,
     todayInVancouver,
 } from '../src/days';
+import { SensorGapResult, formatGapReport, isFailure } from '../src/db-gap-report';
 import { SensorConfig, resolveSensorConfigs } from '../src/sensor-config';
-
-interface DatabaseGapResult {
-    sensor: string;
-    latestDate: string | null;
-    missingDates: string[];
-    totalGaps: number;
-    /** Days with no rows that the almanac records as sensor outages, so not counted as gaps. */
-    outageDates: string[];
-}
 
 let pool: Pool | null = null;
 
@@ -114,45 +106,38 @@ function vancouverDaysAgo(n: number): string {
     return addDays(todayInVancouver(), -n);
 }
 
-async function findDatabaseGaps(
-    sensor: SensorConfig,
-    startDate?: string,
-    endDate?: string
-): Promise<DatabaseGapResult> {
-    const latestDate = await getLatestDatabaseDate(sensor);
+async function findDatabaseGaps(sensor: SensorConfig, startDate?: string, endDate?: string): Promise<SensorGapResult> {
+    // Default range: from the sensor's first record to yesterday.
+    const start = startDate || sensor.earliestRecord;
+    const end = endDate || vancouverDaysAgo(1);
 
+    const latestDate = await getLatestDatabaseDate(sensor);
     if (!latestDate) {
         return {
             sensor: sensor.key,
-            latestDate: null,
-            missingDates: [],
-            totalGaps: 0,
+            start,
+            end,
+            latestDate,
+            databaseOnly: [],
+            alsoMissedInAlmanac: [],
             outageDates: [],
         };
     }
 
-    // Default range: from project start (2018-10-06) to yesterday
-    const defaultStartDate = sensor.earliestRecord;
-    const defaultEndDate = vancouverDaysAgo(1);
-
-    const rangeStart = startDate || defaultStartDate;
-    const rangeEnd = endDate || defaultEndDate;
-
-    console.log(`Checking database gaps for ${sensor.key} from ${rangeStart} to ${rangeEnd}`);
-    console.log(`Latest date in database for ${sensor.key}: ${latestDate}`);
-
-    const expectedDates = generateDateRange(rangeStart, rangeEnd);
-    const existingDates = await getExistingDates(sensor, rangeStart, rangeEnd);
+    const existingDates = await getExistingDates(sensor, start, end);
+    const absentDates = generateDateRange(start, end).filter((date) => !existingDates.has(date));
 
     const outages = new Set(await getOutageDaysForSensor(sensor));
-    const absentDates = expectedDates.filter((date) => !existingDates.has(date));
-    const missingDates = absentDates.filter((date) => !outages.has(date));
+    const almanacMissed = new Set(await getMissedDaysForSensor(sensor));
+    const gaps = absentDates.filter((date) => !outages.has(date));
 
     return {
         sensor: sensor.key,
+        start,
+        end,
         latestDate,
-        missingDates,
-        totalGaps: missingDates.length,
+        databaseOnly: gaps.filter((date) => !almanacMissed.has(date)),
+        alsoMissedInAlmanac: gaps.filter((date) => almanacMissed.has(date)),
         outageDates: absentDates.filter((date) => outages.has(date)),
     };
 }
@@ -171,7 +156,8 @@ async function main() {
         .option('-e, --end-date <date>', 'End date for gap checking (YYYY-MM-DD)')
         .option('--sensor <sensor>', 'Check gaps for only one sensor (outdoor-air or lake-water)')
         .option('--recent <days>', 'Check only the last N days', parseInt)
-        .option('--list-missing', 'List all missing dates')
+        .option('--list-missing', 'List every missing day (default: the first 10 runs per sensor)')
+        .option('--fail-on-gaps', 'Exit with code 1 if a day the almanac has is missing from the database (for CI)')
         .option('-h, --help', 'Show help')
         .parse();
 
@@ -189,7 +175,9 @@ Options:
   -e, --end-date <date>    End date for gap checking (YYYY-MM-DD)
   --sensor <sensor>        Check only one sensor (outdoor-air or lake-water)
   --recent <days>          Check only the last N days
-  --list-missing           List all missing dates
+  --list-missing           List every missing day (default: the first 10 runs per sensor)
+  --fail-on-gaps           Exit 1 if a day the almanac has is missing from the database
+                           (days still in the almanac's missedDays don't count)
   -h, --help              Show this help message
 
 Examples:
@@ -211,45 +199,21 @@ Examples:
             startDate = vancouverDaysAgo(options.recent);
         }
 
+        const results: SensorGapResult[] = [];
         for (const sensor of resolveSensorConfigs(options.sensor)) {
-            const result = await findDatabaseGaps(sensor, startDate, endDate);
+            results.push(await findDatabaseGaps(sensor, startDate, endDate));
+        }
 
-            if (!result.latestDate) {
-                console.log(`❌ No data found in database for ${result.sensor}`);
-                continue;
-            }
+        formatGapReport(results, { listAll: !!options.listMissing }).forEach((line) => console.log(line));
 
-            console.log(`\n📊 Database Gap Analysis (${result.sensor}):`);
-            console.log(`Latest date in database: ${result.latestDate}`);
-            console.log(`Total missing dates: ${result.totalGaps}`);
-            if (result.outageDates.length > 0) {
-                console.log(`Sensor outage days with no rows (not counted): ${result.outageDates.length}`);
-            }
-
-            if (result.totalGaps === 0) {
-                console.log('✅ No gaps found - database is complete for the specified range');
-                continue;
-            }
-
-            console.log(`⚠️  Found ${result.totalGaps} missing dates`);
-
-            if (options.listMissing && result.missingDates.length > 0) {
-                console.log('\nMissing dates:');
-                result.missingDates.forEach((date) => console.log(`  ${date}`));
-            } else if (result.missingDates.length > 0) {
-                console.log(`\nFirst few missing dates:`);
-                result.missingDates.slice(0, 10).forEach((date) => console.log(`  ${date}`));
-                if (result.missingDates.length > 10) {
-                    console.log(`  ... and ${result.missingDates.length - 10} more`);
-                    console.log('\nUse --list-missing to see all missing dates');
-                }
-            }
-
-            console.log(`\n💡 To backfill missing data, you have two options:`);
-            console.log(`   1. From existing archives: npm run backfill-database -- --sensor ${result.sensor}`);
-            console.log(`      (Recommended: Uses archived data, database-only update)`);
-            console.log(`   2. Fetch new data: npm run retry-missed-days -- --sensor ${result.sensor}`);
-            console.log(`      (Requires dates to be in almanac metadata, fetches from API)`);
+        // Days the almanac has but the database lacks mean a database write failed. Days the
+        // almanac is missing too are the archiver's to retry, so they don't fail CI.
+        const failed = results.filter(isFailure);
+        if (options.failOnGaps && failed.length > 0) {
+            console.error(
+                `\n✗ Database gap check failed for ${failed.map((result) => result.sensor).join(', ')} (see above).`
+            );
+            process.exitCode = 1;
         }
     } catch (error) {
         console.error('Error checking database gaps:', error);

@@ -188,8 +188,11 @@ npm run check-db-gaps -- --recent 30
 # Check specific date range
 npm run check-db-gaps -- -s 2024-01-01 -e 2024-12-31
 
-# List all missing dates (not just summary)
+# List every missing day (by default only the first 10 ranges per sensor are shown)
 npm run check-db-gaps -- --list-missing
+
+# Exit 1 if a day the almanac has is missing from the database (the daily Action runs this)
+npm run check-db-gaps -- --recent 7 --fail-on-gaps
 
 # Show help for all options
 npm run check-db-gaps -- --help
@@ -198,11 +201,32 @@ npm run check-db-gaps -- --help
 The gap checker will:
 
 - Identify missing America/Vancouver days in the database temperature readings table per sensor/channel
-- Not count days the almanac records as sensor outages (`outageDays`); it prints how many it excluded
-- Show the latest date with data in the database for each sensor checked
-- Provide suggestions for backfilling missing data using existing tools
-- Support checking recent periods or specific date ranges
+- Print one summary line per sensor (status, range checked, latest day in the database, outage days excluded)
+- Not count days the almanac records as sensor outages (`outageDays`)
+- Group the missing days by cause, with consecutive days shown as one range:
+    - in the almanac but not the database: a database write failed; it prints the `backfill-database` command for them
+    - missing from the almanac too (`missedDays`): the daily run retries these
+- Show the first 10 ranges per sensor; `--list-missing` shows all of them
 - Require `DATABASE_URL` environment variable to be set
+
+Example:
+
+```
+Database gap check (America/Vancouver days, through 2026-12-08)
+
+outdoor-air  ✗ 7 days missing       since 2018-10-06   latest 2026-12-08   29 outage days excluded
+lake-water   ✓ complete             since 2026-05-03   latest 2026-12-08   10 outage days excluded
+
+outdoor-air: in the almanac but not the database (7). Backfill them from the archive:
+  2025-12-29
+  ...
+  npm run backfill-database -- --sensor outdoor-air -d 2025-12-29,...
+```
+
+The daily GitHub Action runs it with `--recent 7 --fail-on-gaps` after committing the almanac. A
+database insert that failed only logs a warning in the archiver, so this is what turns it into a red
+job; the log names the `backfill-database` command for the missing days. Days still in the
+almanac's `missedDays` don't fail it, since the archiver retries those.
 
 ### Backfill Database from Archive
 
@@ -234,6 +258,11 @@ The database backfill utility will:
 - Report success/failure for each date processed
 - Handle missing archive files gracefully
 - Require `DATABASE_URL` environment variable to be set
+
+The daily GitHub Action runs it with `--recent 7 --fail-on-gaps` after committing the almanac. A
+database insert that failed only logs a warning in the archiver, so this is what turns it into a red
+job; the log names the `backfill-database` command for the missing days. Days still in the
+almanac's `missedDays` don't fail it, since the archiver retries those.
 
 **When to use:**
 
