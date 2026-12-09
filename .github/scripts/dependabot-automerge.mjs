@@ -299,9 +299,9 @@ function choose() {
                 ' eligible: ' +
                 result.patch.name +
                 ' ' +
-                result.patch.from +
-                ' → ' +
-                result.patch.to
+                result.patch.copies
+                    .map((copy) => copy.from + ' → ' + copy.to)
+                    .join(', ')
         );
         return { number: pr.number, base: result.base, head: result.head };
     }
