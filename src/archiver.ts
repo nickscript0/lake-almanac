@@ -8,6 +8,7 @@
 import { Command } from 'commander';
 
 import { archiveDays } from './archive-runner';
+import { logSettleResult, settleAgedMissedDays } from './outages';
 import { closeDatabase } from './database';
 import { DEFAULT_CATCH_UP_DAYS, defaultArchiveRange, isValidDayString, listDays } from './days';
 import { SensorConfig, resolveSensorConfigs } from './sensor-config';
@@ -25,6 +26,16 @@ async function main() {
         );
         summary.attempted.forEach((label) => console.log(`  processed ${label}`));
         summary.failed.forEach((label) => console.log(`  failed    ${label}`));
+
+        // Missed days the catch-up window no longer retries: record confirmed outages, warn about the rest.
+        for (const sensor of args.sensors) {
+            try {
+                logSettleResult(sensor, await settleAgedMissedDays(sensor, new Date(), args.catchUpDays));
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                console.warn(`Warning: could not classify missed days for ${sensor.key}: ${message}`);
+            }
+        }
     } finally {
         await closeDatabase();
     }
@@ -36,6 +47,8 @@ function parseArgs(): {
     saveResponses: boolean;
     useLocalArchive: boolean;
     force: boolean;
+    skipOutageDays: boolean;
+    catchUpDays: number;
     sensors: SensorConfig[];
 } {
     const SAVE_RESPONSES_FLAG = 'save-responses';
@@ -54,7 +67,10 @@ Usage:
     <n> complete America/Vancouver days (default ${DEFAULT_CATCH_UP_DAYS}) that are not already processed,
     with --${SAVE_RESPONSES_FLAG} enabled.)
 Dates are America/Vancouver days. <start-date> is inclusive and <end-date> is EXCLUSIVE.
-Already-processed days are skipped before fetching unless --${FORCE_FLAG} is given.
+Already-processed days are skipped before fetching unless --${FORCE_FLAG} is given. The no-argument run
+also skips days recorded as outages; name a date explicitly to re-fetch one.
+Missed days older than the catch-up window are checked against archived ThingSpeak entry_ids after
+each run: consecutive ids move the day to outageDays, otherwise a warning is logged.
 Examples:
  archiver.ts 2018-10-06 2020-09-01
  archiver.ts --sensor lake-water --${USE_LOCAL_ARCHIVE_FLAG} 2026-05-03 2026-05-09
@@ -97,7 +113,13 @@ Examples:
         if (!Number.isInteger(catchUpDays) || catchUpDays < 1) {
             exitWithUsage(`Invalid --${CATCH_UP_DAYS_FLAG}: ${options.catchUpDays}`);
         }
-        return { ...defaultArchiveRange(new Date(), catchUpDays), ...common, saveResponses: true };
+        return {
+            ...defaultArchiveRange(new Date(), catchUpDays),
+            ...common,
+            saveResponses: true,
+            skipOutageDays: true,
+            catchUpDays,
+        };
     }
     if (args.length !== 2) {
         exitWithUsage(`Invalid number of args ${args.length}`);
@@ -111,7 +133,14 @@ Examples:
     if (!isValidDayString(end)) exitWithUsage(`Invalid end date: ${end}`);
     if (end <= start) exitWithUsage(`End date ${end} must be after start date ${start} (end is exclusive)`);
 
-    return { start, end, ...common, saveResponses: !!options.saveResponses };
+    return {
+        start,
+        end,
+        ...common,
+        saveResponses: !!options.saveResponses,
+        skipOutageDays: false,
+        catchUpDays: DEFAULT_CATCH_UP_DAYS,
+    };
 }
 
 main().catch((error) => {

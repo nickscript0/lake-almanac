@@ -10,6 +10,7 @@ import { defaultArchiveRange, listDays } from '../days';
 import { LakeWaterSensorConfig, OutdoorAirSensorConfig, getSensorConfig } from '../sensor-config';
 import { DayResponse, FieldResponse } from '../thingspeak-sensor-api';
 import { AlmanacWithMetadata, LakeWaterAlmanacFile } from '../types';
+import { FetchError, NoDataError } from '../errors';
 
 const DAILY: ArchiveOptions = { saveResponses: true, useLocalArchive: false, force: false };
 
@@ -37,6 +38,7 @@ function fakeDeps() {
     const saved: string[] = [];
     const deps: ArchiveDeps = {
         isSensorDayProcessed: defaultArchiveDeps.isSensorDayProcessed,
+        isSensorDaySettled: defaultArchiveDeps.isSensorDaySettled,
         fetchDay: async (sensor, day) => {
             fetched.push(`${sensor.key} ${day}`);
             return { json: fixture, day };
@@ -163,5 +165,54 @@ describe('archiveDays', () => {
         const summary = await archiveDays([sensor], ['2026-01-01'], DAILY, deps);
         assert.deepEqual(failures, ['2026-01-01']);
         assert.deepEqual(summary.failed, ['outdoor-air 2026-01-01']);
+    });
+
+    test('empty responses are archived and recorded as missed; fetch errors save nothing', async () => {
+        const sensor = outdoorSensor();
+        const { deps, saved } = fakeDeps();
+        const failures: string[] = [];
+        deps.fetchDay = async (_sensor, day) => {
+            if (day === '2026-01-01') {
+                const empty: FieldResponse = { ...fixture, feeds: [] };
+                throw new NoDataError(day, 'No data feeds', { json: empty, day });
+            }
+            throw new FetchError(day, 'HTTP 503', 503);
+        };
+        deps.processSensorDayFailure = async (_sensor, day, error) => {
+            failures.push(`${day} ${error.name}`);
+        };
+
+        await archiveDays([sensor], ['2026-01-01', '2026-01-02'], DAILY, deps);
+        assert.deepEqual(saved, ['outdoor-air 2026-01-01']);
+        assert.deepEqual(failures, ['2026-01-01 NoDataError', '2026-01-02 FetchError']);
+
+        // Without --save-responses the empty response is not archived.
+        saved.length = 0;
+        await archiveDays([sensor], ['2026-01-01'], { ...DAILY, saveResponses: false }, deps);
+        assert.deepEqual(saved, []);
+    });
+
+    test('catch-up runs skip outage days; an explicit range re-fetches them', async () => {
+        const sensor = outdoorSensor();
+        await writeFile(
+            sensor.outputPath,
+            JSON.stringify({
+                _metadata: {
+                    missedDays: [],
+                    outageDays: ['2026-01-02'],
+                    processedRanges: [['2026-01-01', '2026-01-01']],
+                },
+            })
+        );
+        const { deps, fetched } = fakeDeps();
+
+        await archiveDays([sensor], ['2026-01-01', '2026-01-02'], { ...DAILY, skipOutageDays: true }, deps);
+        assert.deepEqual(fetched, []);
+
+        await archiveDays([sensor], ['2026-01-01', '2026-01-02'], DAILY, deps);
+        assert.deepEqual(fetched, ['outdoor-air 2026-01-02']);
+        const almanac: AlmanacWithMetadata = JSON.parse(await readFile(sensor.outputPath, 'utf8'));
+        assert.equal(almanac._metadata?.outageDays, undefined, 'data for an outage day clears it');
+        assert.deepEqual(almanac._metadata?.processedRanges, [['2026-01-01', '2026-01-02']]);
     });
 });

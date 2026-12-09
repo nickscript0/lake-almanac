@@ -7,7 +7,16 @@ import { Command } from 'commander';
 // Load environment variables from .env.local (and .env as fallback)
 loadEnvFiles();
 import { Pool } from 'pg';
-import { addDays, isValidDayString, listDays } from '../src/days';
+import { getOutageDaysForSensor } from '../src/almanac';
+import {
+    addDays,
+    dayOfInstant,
+    daysFromEpochHours,
+    isValidDayString,
+    listDays,
+    startOfDayInstant,
+    todayInVancouver,
+} from '../src/days';
 import { SensorConfig, resolveSensorConfigs } from '../src/sensor-config';
 
 interface DatabaseGapResult {
@@ -15,6 +24,8 @@ interface DatabaseGapResult {
     latestDate: string | null;
     missingDates: string[];
     totalGaps: number;
+    /** Days with no rows that the almanac records as sensor outages, so not counted as gaps. */
+    outageDates: string[];
 }
 
 let pool: Pool | null = null;
@@ -42,48 +53,50 @@ async function getLatestDatabaseDate(sensor: SensorConfig): Promise<string | nul
     try {
         const result = await client.query(
             `
-            SELECT MAX(DATE(date_recorded)) as latest_date 
+            SELECT MAX(date_recorded) AS latest
             FROM lake_temperature_readings
             WHERE channel_id = $1
         `,
             [Number(sensor.channelId)]
         );
 
-        return result.rows[0]?.latest_date || null;
+        const latest: Date | null = result.rows[0]?.latest ?? null;
+        return latest ? dayOfInstant(Temporal.Instant.fromEpochMilliseconds(latest.getTime())) : null;
     } finally {
         client.release();
     }
 }
 
+/**
+ * America/Vancouver days in [startDate, endDate] that have at least one reading. Days are worked
+ * out here rather than with DATE(date_recorded), which uses the session time zone (UTC), where the
+ * previous Vancouver evening's readings make a day look present.
+ */
 async function getExistingDates(sensor: SensorConfig, startDate: string, endDate: string): Promise<Set<string>> {
     const pool = getPool();
     const client = await pool.connect();
 
     try {
+        // One row per UTC hour with data keeps the result small (about 24 rows per day).
         const result = await client.query(
             `
-            SELECT DISTINCT DATE(date_recorded) as date_recorded
+            SELECT DISTINCT FLOOR(EXTRACT(EPOCH FROM date_recorded) / 3600)::bigint AS epoch_hour
             FROM lake_temperature_readings
             WHERE channel_id = $1
-            AND DATE(date_recorded) BETWEEN $2 AND $3
-            ORDER BY date_recorded
+            AND date_recorded >= $2::timestamptz
+            AND date_recorded < $3::timestamptz
         `,
-            [Number(sensor.channelId), startDate, endDate]
+            [
+                Number(sensor.channelId),
+                startOfDayInstant(startDate).toString(),
+                startOfDayInstant(addDays(endDate, 1)).toString(),
+            ]
         );
 
-        return new Set(result.rows.map((row) => localDay(row.date_recorded)));
+        return daysFromEpochHours(result.rows.map((row) => Number(row.epoch_hour)));
     } finally {
         client.release();
     }
-}
-
-/** pg returns a DATE column as a Date at local midnight; read back that local calendar date. */
-function localDay(date: Date): string {
-    return Temporal.PlainDate.from({
-        year: date.getFullYear(),
-        month: date.getMonth() + 1,
-        day: date.getDate(),
-    }).toString();
 }
 
 /** Days from startDate to endDate, both inclusive. */
@@ -96,9 +109,9 @@ function generateDateRange(startDate: string, endDate: string): string[] {
     return listDays(startDate, addDays(endDate, 1));
 }
 
-/** `n` days before today's date on this machine. */
-function localDaysAgo(n: number): string {
-    return Temporal.Now.plainDateISO().subtract({ days: n }).toString();
+/** `n` days before today's Vancouver date. */
+function vancouverDaysAgo(n: number): string {
+    return addDays(todayInVancouver(), -n);
 }
 
 async function findDatabaseGaps(
@@ -114,12 +127,13 @@ async function findDatabaseGaps(
             latestDate: null,
             missingDates: [],
             totalGaps: 0,
+            outageDates: [],
         };
     }
 
     // Default range: from project start (2018-10-06) to yesterday
     const defaultStartDate = sensor.earliestRecord;
-    const defaultEndDate = localDaysAgo(1);
+    const defaultEndDate = vancouverDaysAgo(1);
 
     const rangeStart = startDate || defaultStartDate;
     const rangeEnd = endDate || defaultEndDate;
@@ -130,13 +144,16 @@ async function findDatabaseGaps(
     const expectedDates = generateDateRange(rangeStart, rangeEnd);
     const existingDates = await getExistingDates(sensor, rangeStart, rangeEnd);
 
-    const missingDates = expectedDates.filter((date) => !existingDates.has(date));
+    const outages = new Set(await getOutageDaysForSensor(sensor));
+    const absentDates = expectedDates.filter((date) => !existingDates.has(date));
+    const missingDates = absentDates.filter((date) => !outages.has(date));
 
     return {
         sensor: sensor.key,
         latestDate,
         missingDates,
         totalGaps: missingDates.length,
+        outageDates: absentDates.filter((date) => outages.has(date)),
     };
 }
 
@@ -165,6 +182,7 @@ async function main() {
 Usage: check-database-gaps.ts [options]
 
 Checks for gaps in the database temperature readings and identifies missing dates.
+Days are America/Vancouver days. Days in the almanac's outageDays are not counted as gaps.
 
 Options:
   -s, --start-date <date>  Start date for gap checking (YYYY-MM-DD)
@@ -189,8 +207,8 @@ Examples:
         let endDate = options.endDate;
 
         if (options.recent) {
-            endDate = localDaysAgo(1);
-            startDate = localDaysAgo(options.recent);
+            endDate = vancouverDaysAgo(1);
+            startDate = vancouverDaysAgo(options.recent);
         }
 
         for (const sensor of resolveSensorConfigs(options.sensor)) {
@@ -204,6 +222,9 @@ Examples:
             console.log(`\n📊 Database Gap Analysis (${result.sensor}):`);
             console.log(`Latest date in database: ${result.latestDate}`);
             console.log(`Total missing dates: ${result.totalGaps}`);
+            if (result.outageDates.length > 0) {
+                console.log(`Sensor outage days with no rows (not counted): ${result.outageDates.length}`);
+            }
 
             if (result.totalGaps === 0) {
                 console.log('✅ No gaps found - database is complete for the specified range');
