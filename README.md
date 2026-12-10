@@ -275,6 +275,7 @@ almanac's `missedDays` don't fail it, since the archiver retries those.
 - https://console.neon.tech/app/org-still-band-62770543/projects -- Login is same as vercel github auth
 - Before running the lake-water ingest against an existing database, apply `schema/temperature_readings_add_lake_water.sql`. The full create-table definition lives in `schema/temperature_readings.sql`.
 - `lake_temperature_readings` is a plain Postgres table. To convert a database that still has the old TimescaleDB hypertable, run `schema/migrate_hypertable_to_plain_table.sql` (undo with `schema/migrate_hypertable_to_plain_table_rollback.sql`), then, once it has run cleanly for a while, `schema/drop_timescaledb.sql` to drop the old hypertable and the extension. The reasoning, with measurements, is in [docs/decisions/0001-plain-postgres-instead-of-timescaledb.md](docs/decisions/0001-plain-postgres-instead-of-timescaledb.md).
+- To check storage and growth now and then (yearly, or after adding a sensor), paste `scripts/db-audit.sql` into the Neon SQL editor. It is read-only and returns one JSON document: database and table sizes, rows per channel per year, index use, dead rows and anything else in the database. The daily `check-db-gaps` step already covers missing days.
 
 ### SQL Manual loads
 
