@@ -1,6 +1,7 @@
 # 1. Store sensor readings in a plain Postgres table, not a TimescaleDB hypertable
 
-- **Status:** Accepted, December 2026
+- **Status:** Accepted and completed on December 10, 2026 (production migrated
+  December 9; TimescaleDB dropped December 10). See [Outcome](#outcome).
 - **Applies to:** `lake_temperature_readings` in the Neon database shared by
   lake-almanac (writes) and weather-list-nextjs (reads)
 - **Migration:** [`schema/migrate_hypertable_to_plain_table.sql`](../../schema/migrate_hypertable_to_plain_table.sql),
@@ -38,6 +39,8 @@ weather-list-nextjs: they now filter on explicit date ranges).
 
 ## Measurements
 
+### Local benchmark (before deciding)
+
 Production-sized copy (~460k rows, 427 weekly chunks) in a local container,
 the same data as a hypertable and as a plain table with identical indexes.
 Times are planning plus execution, median of 5 runs. "Cold" is the first
@@ -61,12 +64,46 @@ overhead (half-empty last pages and bookkeeping files for each of ~430 tables).
 These numbers come from a local container, not Neon. Neon's smallest
 compute is slower and reads cold data over the network, so absolute times
 there are higher for both; the planning gap should be at least as large.
+The Neon measurements below confirmed this.
+
+### On Neon (during the migration)
+
+The same query run on Neon, against the hypertable in a branch snapshotted
+just before the migration and against the plain table on production
+afterwards. The query uses the rewritten date-range filter (two years of
+one calendar day, as in `almanac-today.ts`), so TimescaleDB had already
+excluded all but 2 of the 426 chunks; the cost left is planning across
+them.
+
+| Same-day almanac query on Neon                           | Planning | Execution |
+| -------------------------------------------------------- | -------- | --------- |
+| Hypertable, cold (first query on a fresh branch compute) | 1,289 ms | 11.2 ms   |
+| Hypertable, warm                                         | 10.9 ms  | 0.35 ms   |
+| Plain table, warm (production)                           | 0.24 ms  | 0.27 ms   |
+
+On the plain table the planner uses one bitmap index scan on
+`(channel_id, date_recorded)` per year and reads 4 heap pages. Not measured
+on Neon: the plain table cold, and the original `EXTRACT(MONTH/DAY ...)`
+filter on the hypertable (the backup branch was deleted first).
 
 ## Decision
 
 Convert `lake_temperature_readings` to a plain Postgres table with the same
 columns, primary key `(channel_id, entry_id, date_recorded)` and index
 `(channel_id, date_recorded DESC)`, then drop the TimescaleDB extension.
+
+## Outcome
+
+- **December 9, 2026:** rehearsed on a Neon branch, then migrated production
+  with `migrate_hypertable_to_plain_table.sql`. All 452,003 rows were copied
+  and verified row for row; the readings table went from 86 MB to 53 MB.
+  The almanac, month view, season stats and lake averages APIs were checked
+  with fresh (uncached) reads.
+- **December 10, 2026:** the first daily ingest on the plain table (a late
+  scheduled run at 20:50 UTC) wrote December 9 for both sensors (150 and
+  72 readings) and its database gap check passed. `drop_timescaledb.sql`
+  then dropped the old hypertable and the extension; the database went from
+  105 MB before the migration to 70 MB.
 
 ## Alternatives considered
 
@@ -111,10 +148,12 @@ an existing plain table in place.
 
 ## Consequences
 
-- Planning cost no longer grows with history; storage shrinks by about 30–40%.
+- Planning cost no longer grows with history. Storage shrank by about a
+  third (readings table 86 MB to 53 MB, database 105 MB to 70 MB).
 - One fewer extension to keep current on Neon.
 - Queries that read the whole history (season stats, first freeze, monthly
   averages) still read every row; the next step for those, if they become
   slow, is the daily summary table, not TimescaleDB.
-- Audit queries that read `timescaledb_information` views stop working once
-  the extension is dropped.
+- The original audit queries read `timescaledb_information` views and no
+  longer work. [`scripts/db-audit.sql`](../../scripts/db-audit.sql) is the
+  plain-Postgres replacement for occasional growth and storage checks.
